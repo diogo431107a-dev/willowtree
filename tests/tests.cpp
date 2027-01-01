@@ -12,6 +12,7 @@
 #include <iterator>
 
 #include "../src/editor.h"
+#include "../src/markdown.h"
 #include "../src/willow_file.h"
 
 using namespace willow;
@@ -414,6 +415,111 @@ static void randomEditing() {
     }
 }
 
+static string imported(const string& markdown) { return show(readMarkdown(markdown).outline); }
+
+static void markdownFiles() {
+    // Headings are the levels; a level can be skipped.
+    CHECK_EQ(imported("intro\n# A\ntext\nmore\n\nsecond\n### B ###\nb\n## C\nD\n===\nE\n---\ne"),
+             "intro\nA\n-text more\n-second\n-B\n--b\n-C\nD\n-E\n--e\n");
+    // Lists, nested as people write them, with tabs, two spaces or four.
+    CHECK_EQ(imported("# L\n- a\n  - b\n    * c\n- d\n\n1. one\n  - in\n2. two\n\t- tab\n\t\t- deep\n\nafter"),
+             "L\n-a\n--b\n---c\n-d\n-1. one\n--in\n-2. two\n--tab\n---deep\n-after\n");
+    CHECK_EQ(imported("- [ ] open\n- [x] closed\n- - twice\n-\n  late\n- # Head"),
+             "open\nclosed [done]\n\n-twice\nlate\nHead\n");
+    CHECK_EQ(imported("- a\nlazy\n\n  more\n  - b\n\n  last"), "a lazy|more\n-b\n-last\n");
+    CHECK_EQ(imported("in 1999.\n2. not a list\n- a list"), "in 1999. 2. not a list\na list\n");
+    // Code and tables go into notes, untouched.
+    CHECK_EQ(imported("Run:\n\n```sh\n# no heading\n\n  ls *\n```\nDone"), "Run:|```sh\n# no heading\n\n  ls *\n```\nDone\n");
+    CHECK_EQ(imported("# T\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- x\n  ```\n  y\n  ```\n- z\n\n      code\n\n    fo"),
+             "T|| a | b |\n|---|---|\n| 1 | 2 |\n-x|```\ny\n```\n-z|    code\n\nfo\n");
+    CHECK_EQ(imported("    first\n\n    second\n\nnext"), "Code|    first\n\n    second\nnext\n");
+    CHECK_EQ(imported("> one\n> two\n>\n> - three\nlazy\n\n> ```\n> x\n> ```"), "> one two\n> - three lazy|> ```\n> x\n> ```\n");
+    CHECK_EQ(imported("a\r\nb\r\n\r\n\tcode\rlast"), "a b|    code\nlast\n");
+    CHECK_EQ(imported(""), "");
+
+    // Bold and italics as Yggdrasil writes them; addresses and code stay as they are.
+    CHECK_EQ(imported("*i* _i_ **b** __b__ ***both*** ~~s~~ `*c*` snake_case_name 2 * 3 * 4"),
+             "__i__ __i__ **b** **b** __**both**__ ~~s~~ `*c*` snake_case_name 2 * 3 * 4\n");
+    CHECK_EQ(imported("[_t_](http://a.b/_c_) <http://d.e/_f_> snake\\_case \\*no\\* 1\\. C:\\dir"),
+             "[_t_](http://a.b/_c_) http://d.e/_f_ snake_case \\*no\\* 1. C:\\dir\n");
+
+    auto r = readMarkdown("---\ntitle: \"My notes\"\ntags: x\n---\ntext  \nbroken\n\n---\n\n<!-- gone\n# gone -->\n<div>\nkept\n</div>\n\n[a]: http://b.c\n```\nopen");
+    CHECK_EQ(r.outline.title, "My notes");
+    CHECK_EQ(show(r.outline), "Front matter|title: \"My notes\"\ntags: x\ntext broken|<div>\nkept\n</div>\n[a]: http://b.c|```\nopen\n");
+    for (auto what : {"Front matter", "Line breaks", "Dividing", "Comments", "HTML", "Addresses", "never closed"}) CHECK(noticed(r, what));
+    for (auto& n : r.notices) if (n.what.starts_with("HTML")) CHECK(n.line == 12);
+    CHECK(readMarkdown("# A\n\n- **b**\n\ntext").notices.empty());
+
+    // The name decides how a file is read, and the result survives being saved.
+    auto path = std::filesystem::temp_directory_path() / "willow-test.MD";
+    std::ofstream(path, std::ios::binary) << "\xEF\xBB\xBF# latin1 \xC3\xA7\n- a & <b>\n";
+    ReadResult f;
+    CHECK_EQ(loadFile(path, f), "");
+    std::filesystem::remove(path);
+    CHECK_EQ(show(f.outline), "latin1 \xC3\xA7\n-a & <b>\n");
+    CHECK_EQ(show(readOutline(outlineToString(f.outline, Format::Willow)).outline), show(f.outline));
+}
+
+// One letter for the style of each UTF-16 unit.
+static string colours(const string& text, bool note = false) {
+    size_t units = 0;
+    for (unsigned char c : text) units += (c & 0xC0) == 0x80 ? 0 : c >= 0xF0 ? 2 : 1;
+    string s(units, '.');
+    for (auto& span : markdownSpans(text, note)) {
+        CHECK(span.at + span.length <= units);
+        for (uint32_t i = 0; i < span.length && span.at + i < units; i++) s[span.at + i] = ".HBIXSLCMcb"[size_t(span.style)];
+    }
+    return s;
+}
+
+static void markdownColours() {
+    CHECK_EQ(colours("a **b** __c__ *d* _e_ ~~f~~ `g`"), "..MMBMM.MMIMM.MIM.MIM.MMSMM.ccc");
+    CHECK_EQ(colours("**b __i__**"), "MMBBMMXMMMM");
+    CHECK_EQ(colours("my__i__x snake_case 2*3*4 a_b_c"), "..MMIMM..............MIM.......");
+    CHECK_EQ(colours("# Title"), "MHHHHHH");
+    CHECK_EQ(colours("#tag 1. x - y"), ".............");
+    CHECK_EQ(colours("> a *b*"), "M...MIM");
+    CHECK_EQ(colours("> # a"), "M.MHH");
+    CHECK_EQ(colours("\xC3\xA7 \xF0\x9F\x98\x80 **\xC3\xA3**"), ".....MMBMM");
+    CHECK_EQ(colours("see [a](http://b) http://c."), "....LLLLLLLLLLLLL.LLLLLLLL.");
+    CHECK_EQ(colours("a **b\nc** d\n\ne *f", true), "..MMBBBMM........");
+    CHECK_EQ(colours("x\n```\n*a*\n```\n*b*", true), "..bbb.bbb.bbb.MIM");
+    CHECK_EQ(colours("- [x] *a*\n1. b\n> c\n***", true), "MMMMM.MIM.MM...M...MMM");
+    CHECK_EQ(colours("a|b\n-|-\n1|2\n\n    *c*", true), "bbb" "b" "bbb.bbb..bbbbbbb");
+}
+
+static void randomMarkdown() {
+    const string pieces[] = {"*", "**", "_", "__", "~~", "`", "```", "[", "](", ")", "<", ">", "<!--", "-->", "- ", "1. ", "# ", "\n", "\n\n", "    ", "\t",
+                             "|", "|-|", "---", "=", "\\", "http://", "a", "\xC3\xA7", "\xF0\x9F\x98\x80", "\xFF", " ", "[x] ", "<div>", "</script>", "\r"};
+    unsigned seed = 7;
+    auto next = [&](unsigned n) { return (seed = seed * 1103515245 + 12345) / 65536 % n; };
+    for (int round = 0; round < 20000; round++) {
+        string s;
+        for (unsigned i = next(40); i; i--) s += pieces[next(unsigned(std::size(pieces)))];
+        auto r = readMarkdown(s);
+        if (round % 10 == 0) CHECK_EQ(show(readOutline(outlineToString(r.outline, Format::Willow)).outline), show(r.outline));
+        s = cleanUtf8(s);
+        colours(s), colours(s, true);
+    }
+    // Nothing may take time that grows with the square of the size.
+    auto start = std::chrono::steady_clock::now();
+    for (const string& piece : pieces) {
+        string s;
+        while (s.size() < 200000) s += piece;
+        readMarkdown(s), markdownSpans(s, true);
+        string t;
+        while (t.size() < 200000) t += piece + "a";
+        readMarkdown(t), markdownSpans(t, false);
+    }
+    auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    string book;
+    for (int i = 0; book.size() < 50000000; i++) book += (i % 50 ? "- Art. " : "## Chapter ") + std::to_string(i) + ". Some *words* of the law, and a few more of them to fill the line.\n";
+    start = std::chrono::steady_clock::now();
+    auto r = readMarkdown(std::move(book));
+    std::printf("Markdown: awkward text in %d ms, 50 MB with %u items in %d ms\n", int(took), r.outline.count(),
+                int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
+}
+
 static void millionItems() {
     Outline o;
     ItemId parents[6] = {};
@@ -470,6 +576,9 @@ int main() {
     editingBasics();
     findAndPaste();
     randomEditing();
+    markdownFiles();
+    markdownColours();
+    randomMarkdown();
     millionItems();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;

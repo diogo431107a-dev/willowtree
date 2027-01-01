@@ -517,6 +517,42 @@ static void importing() {
     fs::remove(opml);
 }
 
+static void markdown() {
+    fs::path md = dir / "notes.md";
+    std::ofstream(md, std::ios::binary) << "# Willow notes\n\nA paragraph with **bold**, *italics*, ~~struck~~, `code` and [a link](https://example.com).\n\n"
+        "> A quote with __bold__ in it\n\n```cpp\nint main() {\n    return 0;  // *not italics*\n}\n```\n\n## Lists\n\n- [x] done **bold**\n- [ ] not done\n  1. first\n  2. second\n\n"
+        "## Table\n\n| Name | Value |\n| --- | --- |\n| one | 1 |\n\n---\n\nThe end.\n";
+    start(md);
+    expect("title of a Markdown import", title(), "*Untitled - Willow Tree");
+    key(VK_END, Ctrl), key(VK_RETURN);
+    type(L"# typed *here*");
+    picture("markdown");
+    SendMessageW(window, WM_COMMAND, 139, 0);  // colours off
+    settle();
+    picture("markdown-off");
+    SendMessageW(window, WM_COMMAND, 139, 0);
+    PostMessageW(window, WM_CLOSE, 0, 0);
+    Sleep(500);
+    if (HWND question = FindWindowW(L"#32770", L"Willow Tree")) SendMessageW(question, WM_COMMAND, IDNO, 0);
+    WaitForSingleObject(app.hProcess, 5000);
+    fs::remove(md);
+
+    write(file, "<outline text=\"one two\"/>");
+    start(file);
+    key(VK_END), key(VK_LEFT, Ctrl | Shift), key('B', Ctrl);
+    expect("bold", saved(), "one **two**\n");
+    key('I', Ctrl);
+    expect("bold and italic", saved(), "one **__two__**\n");
+    key('I', Ctrl), key('B', Ctrl);
+    expect("neither", saved(), "one two\n");
+    key('K', Ctrl);
+    type(L"http://a.b");
+    expect("link", saved(), "one [two](http://a.b)\n");
+    key('Z', Ctrl), key('Z', Ctrl);
+    expect("undo the link", saved(), "one two\n");
+    stop();
+}
+
 static void large() {
     Outline o;
     ItemId law = 0, article = 0;
@@ -574,6 +610,7 @@ int wmain(int argc, wchar_t** argv) {
     editing();
     sidebar();
     importing();
+    markdown();
     fonts();
     settings();
     fileIcon();

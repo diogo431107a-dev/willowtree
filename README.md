@@ -23,6 +23,7 @@ They are the ones Yggdrasil uses.
 | Ctrl+], Ctrl+[ (or Alt+Right, Left) | Zoom in, zoom out |
 | Ctrl+Enter | Complete |
 | Ctrl+D (or Alt+M) | Duplicate the item with everything under it |
+| Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+Shift+U, Ctrl+U | Uppercase, lowercase |
 | Ctrl+=, Ctrl+-, Ctrl+0 (or Ctrl+wheel) | Larger, smaller, normal text |
 | Esc, then Shift+Up, Down | Select whole items |
@@ -79,6 +80,19 @@ Any XML can be read, and reading never stops at something unknown. Unknown attri
 kept with their item, unknown elements become items, and damaged files are read as far as
 they make sense. Whatever was not recognised is listed with its line number: click the yellow bar. Only
 comments and processing instructions are left out.
+
+## Markdown
+
+Opening or dropping a `.md` file makes an outline of it:
+
+- Headings and nested lists become the levels, and each paragraph is an item. `- [x]` is a completed one.
+- Code blocks, tables and HTML are kept as written, in the note of the item right before them.
+- `*italics*` become `__italics__` and `__bold__` becomes `**bold**`, which is how Yggdrasil writes them.
+- Comments and dividing lines are left out. The yellow bar lists them, along with whatever did not fit.
+
+In the outline, the marks stay as they were typed and the text is coloured around them: `**bold**`,
+`__italics__` or `*italics*`, `~~struck~~`, `` `code` ``, links, `# headings` and `> quotes`. Notes
+also show lists, code blocks and tables. View > Markdown colours turns this off.
 
 ## Saving
 

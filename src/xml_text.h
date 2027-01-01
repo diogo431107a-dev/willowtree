@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Diro
 // Part of Willow Tree, free software under the GNU GPL, version 3 or later.
 //
-// Shared by the reader and the writer.
+// Shared by the readers and the writer.
 #pragma once
 #include <string>
 #include <string_view>
@@ -31,5 +31,9 @@ inline void appendEscaped(std::string& out, std::string_view s) {
     }
     out.append(s, from);
 }
+
+// Any file as clean UTF-8 without a byte order mark. `repaired` counts what had to be changed.
+// An encoding named at the start of the text counts only in XML.
+std::string toUtf8(std::string data, size_t& repaired, bool xml = true);
 
 }  // namespace willow

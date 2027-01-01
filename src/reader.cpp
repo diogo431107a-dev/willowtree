@@ -150,7 +150,9 @@ string safeName(string_view name) {
     return out.empty() ? "_" : out;
 }
 
-string toUtf8(string data, size_t& repaired) {
+}  // namespace
+
+string toUtf8(string data, size_t& repaired, bool xml) {
     auto byte = [&](size_t i) { return i < data.size() ? (unsigned char)data[i] : 0u; };
     int wide = 0;  // 1 little-endian UTF-16, 2 big-endian
     size_t skip = 0;
@@ -184,8 +186,8 @@ string toUtf8(string data, size_t& repaired) {
     for (char& c : head)
         if (c >= 'A' && c <= 'Z') c += 32;
     head.resize(std::min(head.size(), head.find("?>")));
-    bool western = head.find("iso-8859-1") != head.npos || head.find("windows-1252") != head.npos ||
-                   head.find("latin1") != head.npos;
+    bool western = xml && (head.find("iso-8859-1") != head.npos || head.find("windows-1252") != head.npos ||
+                           head.find("latin1") != head.npos);
     if (western) {  // every byte above 127 is one character
         string out;
         out.reserve(data.size() + data.size() / 16);
@@ -200,6 +202,8 @@ string toUtf8(string data, size_t& repaired) {
     if (!isCleanUtf8(data)) data = cleanUtf8(data, &repaired);
     return data;
 }
+
+namespace {
 
 const std::unordered_set<string_view> kKnownAttributes = {
     "title",   "type",   "isComment", "isBreakpoint", "category", "xmlUrl",

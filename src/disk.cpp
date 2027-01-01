@@ -6,6 +6,8 @@
 
 #include <algorithm>
 
+#include "markdown.h"
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -120,6 +122,13 @@ bool replaceFile(const std::filesystem::path& from, const std::filesystem::path&
 
 }  // namespace
 
+static bool isMarkdown(const std::filesystem::path& path) {
+    std::string plain;
+    const std::filesystem::path extension = path.extension();
+    for (auto c : extension.native()) plain += char(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return plain == ".md" || plain == ".markdown" || plain == ".mdown" || plain == ".mkd";
+}
+
 std::string loadFile(const std::filesystem::path& path, ReadResult& result) {
     std::string data;
     {
@@ -136,7 +145,7 @@ std::string loadFile(const std::filesystem::path& path, ReadResult& result) {
         }
         data.resize(at);
     }
-    result = readOutline(std::move(data));
+    result = isMarkdown(path) ? readMarkdown(std::move(data)) : readOutline(std::move(data));
     return {};
 }
 

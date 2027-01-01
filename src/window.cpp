@@ -272,6 +272,13 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"Willow Tree", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
                     px(900), px(700), nullptr, nullptr, instance, nullptr);
     if (!hwnd_) return 1;
+    // Keep the whole window above the taskbar on small screens.
+    RECT area, place;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    GetWindowRect(hwnd_, &place);
+    LONG w = std::min(place.right - place.left, area.right - area.left), h = std::min(place.bottom - place.top, area.bottom - area.top);
+    if (place.right > area.right || place.bottom > area.bottom)
+        SetWindowPos(hwnd_, nullptr, std::min(place.left, area.right - w), std::min(place.top, area.bottom - h), w, h, SWP_NOZORDER);
     createMenu();
     loadEnd(ed_.cursor());
     if (file) openFile(file);

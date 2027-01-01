@@ -3,9 +3,9 @@
 The middle number goes up for new features, the last one for fixes only. 1.0.0 will be the
 version to rely on.
 
-## 0.1.0 (2026-12-31)
+## 0.2.0 (2026-12-31)
 
-The first version. It is early: keep a copy of anything that matters.
+The first release. It is early: keep a copy of anything that matters.
 
 - Outline editing with Yggdrasil's keys: notes, complete, fold, zoom, move, duplicate, undo, find.
 - Sidebar with the whole outline, with folds of its own.

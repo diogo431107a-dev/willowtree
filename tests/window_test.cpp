@@ -45,16 +45,21 @@ static void expect(const char* what, const string& got, const string& want) {
     std::printf("FAILED %s\n  got:\n%s\n  want:\n%s\n", what, got.c_str(), want.c_str());
 }
 
-static void settle() {
-    DWORD_PTR r;
-    Sleep(30);
-    SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL, 60000, &r);
-}
-
 static double ms() {
     LARGE_INTEGER t, f;
     QueryPerformanceCounter(&t), QueryPerformanceFrequency(&f);
     return double(t.QuadPart) * 1000 / double(f.QuadPart);
+}
+
+static void settle() {
+    // Until it answers at once: the first emoji, for one, takes a while to load its font.
+    DWORD_PTR r;
+    double from;
+    do {
+        Sleep(30);
+        from = ms();
+        SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL, 60000, &r);
+    } while (ms() - from > 3);
 }
 
 static double start(const fs::path& open) {
@@ -293,6 +298,7 @@ static void sidebar() {
     key(VK_F9);
     click(22, 11);  // without the sidebar, this is the arrow of "a" in the outline
     expect("hiding the sidebar", saved(), "a! [folded]\n-b!\n--inside\n--d\nc!\n");
+    key(VK_F9);
     stop();
 }
 

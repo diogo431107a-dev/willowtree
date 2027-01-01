@@ -100,3 +100,9 @@ In PowerShell, with Visual Studio or its Build Tools installed:
 for about a minute, so keep your hands off the keyboard meanwhile.
 
 Nothing else is needed; there are no libraries to install.
+
+## License
+
+Copyright (C) 2026 Diro. Willow Tree is free software under the GNU General Public License,
+version 3 or (at your option) any later version. It comes without any warranty. See
+[LICENSE.txt](LICENSE.txt).

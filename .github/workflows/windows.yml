@@ -18,7 +18,7 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Drawing
           New-Item -ItemType Directory out -Force | Out-Null
-          Copy-Item build/willow.exe out -ErrorAction SilentlyContinue
+          Copy-Item build/willow.exe, LICENSE.txt out -ErrorAction SilentlyContinue
           Get-ChildItem build/window/*.bmp -ErrorAction SilentlyContinue | ForEach-Object {
             $image = [System.Drawing.Image]::FromFile($_.FullName)
             $image.Save("$PWD/out/$($_.BaseName).png", [System.Drawing.Imaging.ImageFormat]::Png)

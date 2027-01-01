@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // A forgiving XML reader that builds the outline directly, without an XML tree
 // in between. It uses no recursion, so depth is not limited.
 #include <algorithm>

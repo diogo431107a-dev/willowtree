@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // The icons and the details Windows shows in the file's properties.
 #include <winver.h>
 #include "../src/version.h"
@@ -20,6 +23,7 @@ BEGIN
             VALUE "ProductName", "Willow Tree"
             VALUE "FileVersion", WILLOW_VERSION
             VALUE "ProductVersion", WILLOW_VERSION
+            VALUE "LegalCopyright", "Copyright (C) 2026 Diro. GNU GPL, version 3 or later."
             VALUE "OriginalFilename", "willow.exe"
         END
     END

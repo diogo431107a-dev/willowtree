@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // The window: draws the rows on show and turns keys and clicks into Editor calls.
 // Plain Win32, with Direct2D and DirectWrite for the text. Nothing runs when idle.
 #ifndef NOMINMAX
@@ -1176,7 +1179,9 @@ void Window::command(int id) {
                         L"F9\t\tSidebar",
                         L"Keyboard shortcuts", MB_OK);
             break;
-        case kAbout: MessageBoxW(hwnd_, L"Willow Tree " WILLOW_VERSION L"\nA small, fast, offline outliner.", L"About Willow Tree", MB_OK); break;
+        case kAbout: MessageBoxW(hwnd_, L"Willow Tree " WILLOW_VERSION L"\nA small, fast, offline outliner.\n\n"
+                                             L"Copyright \x00A9 2026 Diro\nFree software under the GNU GPL, version 3 or later. No warranty.\n\n"
+                                             L"https://github.com/diogo431107a-dev/willowtree", L"About Willow Tree", MB_OK); break;
         default:
             if (id >= kRecent && id < kRecentEnd) openRecent(size_t(id - kRecent));
     }

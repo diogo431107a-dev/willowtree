@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
 #include "outline.h"
 
 #include <algorithm>

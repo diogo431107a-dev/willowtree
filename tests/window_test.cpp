@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // Drives the real window with real key presses and mouse clicks, then reads the
 // saved file. It takes over the keyboard for about a minute.
 //   window_test willow.exe folder-for-files-and-pictures

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // Plain tests with no framework. Prints what failed; exit code 0 means all passed.
 #include <algorithm>
 #include <chrono>

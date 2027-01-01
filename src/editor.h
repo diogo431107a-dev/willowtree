@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Diro
+// Part of Willow Tree, free software under the GNU GPL, version 3 or later.
+//
 // Everything that can be done to an outline, without any window: the visible
 // rows, editing with undo, folding, zooming, finding and pasting.
 // Positions inside text are UTF-8 byte offsets.

@@ -33,9 +33,9 @@ enum class Format {
 
 using Sink = std::function<bool(const char*, size_t)>;
 
-// Writes the outline, or only the item `top` and what is under it.
-bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top = 0);
-std::string outlineToString(const Outline& o, Format format, ItemId top = 0);
+// Writes the whole outline, or only the siblings from `top` to `last` with what is under them.
+bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top = 0, ItemId last = 0);
+std::string outlineToString(const Outline& o, Format format, ItemId top = 0, ItemId last = 0);
 
 // Both return an empty string on success, or what went wrong.
 std::string loadFile(const std::filesystem::path& path, ReadResult& result);

@@ -6,7 +6,9 @@
 
 namespace willow {
 
-bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top) {
+bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top, ItemId last) {
+    if (!last) last = top;
+    const ItemId above = o[top].parent;
     const bool willow = format == Format::Willow;
     constexpr size_t kBuffer = 1 << 20;
     std::string b;
@@ -67,13 +69,12 @@ bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top)
             depth++;
         } else {
             b += "/>\n";
-            while (id != top && !o[id].next) {
+            while (id != last && !o[id].next && o[id].parent != above) {
                 id = o[id].parent;
-                if (!id) break;
                 indent(--depth);
                 b += "</outline>\n";
             }
-            id = id == top ? 0 : o[id].next;
+            id = id == last ? 0 : o[id].next;
         }
         if (b.size() >= kBuffer) {
             if (!sink(b.data(), b.size())) return false;
@@ -84,9 +85,9 @@ bool writeOutline(const Outline& o, Format format, const Sink& sink, ItemId top)
     return sink(b.data(), b.size());
 }
 
-std::string outlineToString(const Outline& o, Format format, ItemId top) {
+std::string outlineToString(const Outline& o, Format format, ItemId top, ItemId last) {
     std::string out;
-    writeOutline(o, format, [&](const char* p, size_t n) { return out.append(p, n), true; }, top);
+    writeOutline(o, format, [&](const char* p, size_t n) { return out.append(p, n), true; }, top, last);
     return out;
 }
 

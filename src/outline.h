@@ -58,10 +58,16 @@ public:
 
     uint32_t count() const { return used_ - 1; }
 
-    ItemId append(ItemId parent);
+    ItemId create();                                     // not in the tree yet
+    void link(ItemId id, ItemId parent, ItemId prev);    // prev 0: as the first child
+    void unlink(ItemId id);                              // takes its children along
+    ItemId append(ItemId parent);                        // create and link as the last child
     void setText(ItemId id, std::string_view text);  // any input; stored as one clean line
     void setNote(ItemId id, std::string_view note);  // any input; lines separated by \n
     void setAttrs(ItemId id, std::string_view attrs);
+    // For undo: point back at text that is already stored here.
+    void restoreText(ItemId id, std::string_view stored);
+    void restoreNote(ItemId id, std::string_view stored);
     std::string_view note(ItemId id) const { return extras_[(*this)[id].extra].note; }
     std::string_view attrs(ItemId id) const { return extras_[(*this)[id].extra].attrs; }
 

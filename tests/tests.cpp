@@ -1,11 +1,14 @@
 // Plain tests with no framework. Prints what failed; exit code 0 means all passed.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 
+#include "../src/editor.h"
 #include "../src/willow_file.h"
 
 using namespace willow;
@@ -239,6 +242,169 @@ static void randomDamage() {
     checks++;
 }
 
+static Editor editing(const string& lines) {
+    Editor e;
+    e.open(outlineFromPaste(lines));
+    return e;
+}
+
+// The rows must always be what a fresh walk over the tree would give.
+static bool rowsRight(Editor& e) {
+    std::vector<ItemId> want;
+    const Outline& o = e.outline();
+    std::function<void(ItemId)> walk = [&](ItemId id) {
+        want.push_back(id);
+        if (!(o[id].flags & kCollapsed) || id == e.zoom())
+            for (ItemId c = o[id].first; c; c = o[c].next) walk(c);
+    };
+    if (e.zoom()) walk(e.zoom());
+    else for (ItemId c = o[0].first; c; c = o[c].next) walk(c);
+    return want == e.rows() && e.rowOf(e.cursor()) < want.size();
+}
+
+static void editingBasics() {
+    Editor e = editing("a\n\tb\n\t\tc\n\td\ne\n");
+    const Outline& o = e.outline();
+    ItemId a = e.rows()[0], b = e.rows()[1], c = e.rows()[2], d = e.rows()[3], last = e.rows()[4];
+    const string start = show(o);
+    CHECK_EQ(start, "a\n-b\n--c\n-d\ne\n");
+    CHECK(e.depthOf(c) == 2 && !e.modified());
+
+    CHECK(e.indent(last, last));
+    CHECK_EQ(show(o), "a\n-b\n--c\n-d\n-e\n");
+    CHECK(!e.indent(a, a) && !e.outdent(a, a) && !e.moveUp(a, a));
+    CHECK(e.moveUp(d, last));
+    CHECK_EQ(show(o), "a\n-d\n-e\n-b\n--c\n");
+    CHECK(e.moveUp(d, last));
+    CHECK_EQ(show(o), "d\ne\na\n-b\n--c\n");
+    CHECK(e.moveDown(c, c));
+    CHECK_EQ(show(o), "d\ne\na\n-b\n-c\n");
+    CHECK(rowsRight(e) && e.modified());
+    while (e.undo()) CHECK(rowsRight(e));
+    CHECK_EQ(show(o), start);
+    CHECK(!e.modified());
+
+    e.setText(b, "one two");
+    e.setNote(b, "n1");
+    CHECK(e.split(b, 3) == e.rows()[2]);  // it has children on show, so the rest goes inside
+    CHECK_EQ(show(o), "a\n-one|n1\n-- two\n--c\n-d\ne\n");
+    e.setNote(e.rows()[2], "n2");
+    CHECK(e.joinUp(e.rows()[2]) == 3);
+    CHECK_EQ(show(o), "a\n-one two|n1\nn2\n--c\n-d\ne\n");
+    CHECK(e.split(d, 0) == d);
+    CHECK(e.split(last, 1) == e.rows().back());
+    CHECK_EQ(show(o), "a\n-one two|n1\nn2\n--c\n-\n-d\ne\n\n");
+    CHECK(rowsRight(e));
+
+    e.setFolded(a, true);
+    CHECK(e.rows().size() == 3 && rowsRight(e));
+    CHECK(e.undo() && e.undo());
+    CHECK(rowsRight(e));
+    CHECK(e.remove(a, last));  // everything goes, and an empty line stays
+    CHECK_EQ(show(o), "\n");
+    CHECK(e.undo() && rowsRight(e));
+
+    e.zoomTo(b);
+    CHECK(e.rows()[0] == b && e.depthOf(c) == 0 && rowsRight(e));
+    CHECK(!e.outdent(c, c) && !e.remove(b, b) && e.joinUp(b) == string::npos);
+    CHECK(o[e.split(b, 7)].parent == b);
+    CHECK(rowsRight(e));
+    e.zoomTo(0);
+    CHECK(e.cursor() == b && rowsRight(e));
+}
+
+static void findAndPaste() {
+    Editor e = editing("Leis\n\tCódigo Civil\n\t\tArt. 1º Da CAPACIDADE\nOutra coisa\n\tação civil\n");
+    const Outline& o = e.outline();
+    ItemId code = e.rows()[1], art = e.rows()[2], action = e.rows()[4];
+    e.setFolded(e.rows()[0], true);
+    CHECK(e.find("civil", 0) == code);
+    CHECK(e.find("CIVIL acao", code) == action);
+    CHECK(e.find("civil", action) == code && e.find("civil", code, true) == action);
+    CHECK(e.find("civil", action, true) == code);
+    CHECK(e.find("nothing", code) == 0 && e.find("  ", code) == 0);
+    CHECK(e.find("capacidade", art) == art);
+    e.reveal(art);
+    CHECK(e.rowOf(art) == 2 && rowsRight(e));
+    CHECK_EQ(searchKey("ÀÇÃO Æ ß ñ e\xCC\x81"), "acao æ ß n e");
+
+    CHECK_EQ(e.asText(code, code), "Código Civil\n\tArt. 1º Da CAPACIDADE\n");
+    string copy = outlineToString(o, Format::Opml, code, code);
+    CHECK_EQ(show(readOutline(copy).outline), "Código Civil\n-Art. 1º Da CAPACIDADE\n");
+    string two = outlineToString(o, Format::Opml, o[0].first, o[0].last);
+    CHECK_EQ(show(readOutline(two).outline), show(o));
+    ItemId child = outlineFromPaste("x").count();
+    CHECK(child == 1);
+
+    ItemId empty = e.split(action, 100);
+    ItemId pasted = e.paste(empty, outlineFromPaste("<opml xmlns:k=\"urn:k\"><body><outline text=\"p\" k:z=\"1\" _note=\"n\"><outline text=\"q\"/></outline></body></opml>"));
+    CHECK(e.cursor() == pasted && rowsRight(e));
+    CHECK_EQ(show(o).substr(show(o).find("-ação")), "-ação civil\n-p|n\n--q\n");
+    CHECK(outlineToString(o, Format::Willow).find("xmlns:k=\"urn:k\"") != string::npos);
+    e.paste(e.rows()[0], outlineFromPaste("  * one\r\n      - two\r\n\r\n  * three"));
+    CHECK_EQ(show(o).substr(0, 23), "Leis\n-one\n--two\n-three\n");
+    CHECK(rowsRight(e));
+}
+
+// Thousands of random commands: the rows stay right, and undo and redo lead back exactly.
+static void randomEditing() {
+    unsigned seed = 7;
+    auto next = [&](size_t n) { return size_t((seed = seed * 1103515245 + 12345) >> 16 & 0x7FFF) % n; };
+    for (int round = 0; round < 60; round++) {
+        Editor e = editing("a\n\tb\n\t\tc\n\td\ne\n\tf\n\t\tg\n\t\t\th\ni\n");
+        const Outline& o = e.outline();
+        auto text = [&] {
+            string s;
+            for (ItemId id = o[0].first; id; id = o.following(id))
+                s += std::to_string(id) + "<" + std::to_string(o[id].parent) + string(o[id].text()) + "|" + string(o.note(id)) + std::to_string(o[id].flags & kComplete);
+            return s;
+        };
+        std::vector<string> states{text()};
+        for (int i = 0; i < 200; i++) {
+            ItemId id = e.rows()[next(e.rows().size())], last = id;
+            e.setCursor(id);
+            if (id != e.zoom())
+                while (o[last].next && next(2)) last = o[last].next;
+            switch (next(15)) {
+                case 0: e.setText(id, "t" + std::to_string(i)); break;
+                case 1: e.setNote(id, next(2) ? "n" : ""); break;
+                case 2: case 3: e.split(id, next(4)); break;
+                case 4: e.joinUp(id); break;
+                case 5: e.indent(id, last); break;
+                case 6: e.outdent(id, last); break;
+                case 7: e.moveUp(id, last); break;
+                case 8: e.moveDown(id, last); break;
+                case 9: if (!next(3)) e.remove(id, last); break;
+                case 10: e.toggleComplete(id, last); break;
+                case 11: e.setFolded(id, next(2)); break;
+                case 12: e.zoomTo(next(2) ? id : 0); break;
+                case 13: if (!next(4)) e.setAllFolded(next(2)); break;
+                case 14: if (!next(3)) e.paste(id, outlineFromPaste("p\n\tq\nr")); break;
+            }
+            if (!rowsRight(e)) {
+                CHECK(!"rows are wrong after a command");
+                return;
+            }
+            if (text() != states.back()) states.push_back(text());
+        }
+        size_t n = 0;
+        std::vector<string> back{text()};
+        while (e.undo()) {
+            n++;
+            if (!rowsRight(e)) return CHECK(!"rows are wrong after undo");
+            if (text() != back.back()) back.push_back(text());
+        }
+        std::reverse(back.begin(), back.end());
+        CHECK(back == states);
+        CHECK(!e.modified());
+        while (e.redo()) {
+            n--;
+            if (!rowsRight(e)) return CHECK(!"rows are wrong after redo");
+        }
+        CHECK(n == 0 && text() == states.back());
+    }
+}
+
 static void millionItems() {
     Outline o;
     ItemId parents[6] = {};
@@ -268,6 +434,17 @@ static void millionItems() {
     std::printf("1 million items, %d MB: saved in %d ms, opened in %d ms\n",
                 int(std::filesystem::file_size(path) / 1000000), save, load);
     std::filesystem::remove(path);
+
+    Editor e;
+    ms();
+    e.open(std::move(r.outline));
+    int open = ms();
+    for (int i = 0; i < 100; i++) e.split(e.rows()[size_t(i) * 9000], 5);
+    int splits = ms();
+    for (int i = 0; i < 100; i++) e.undo();
+    int undos = ms();
+    CHECK(e.find("no such words", 0) == 0);
+    std::printf("  rows listed in %d ms, 100 x Enter %d ms, 100 x undo %d ms, searched in %d ms\n", open, splits, undos, ms());
 }
 
 int main() {
@@ -281,6 +458,9 @@ int main() {
     deepTree();
     saving();
     randomDamage();
+    editingBasics();
+    findAndPaste();
+    randomEditing();
     millionItems();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;

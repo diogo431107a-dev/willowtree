@@ -31,18 +31,35 @@ Outline::Outline() {
     extras_.emplace_back();
 }
 
-ItemId Outline::append(ItemId parent) {
+ItemId Outline::create() {
     if (used_ == UINT32_MAX) throw std::length_error("too many items");
     ItemId id = used_++;
     if ((id >> kShift) == blocks_.size())
         blocks_.push_back(std::make_unique<Item[]>(size_t(1) << kShift));
+    return id;
+}
+
+void Outline::link(ItemId id, ItemId parent, ItemId prev) {
     Item& item = (*this)[id];
     Item& up = (*this)[parent];
     item.parent = parent;
-    item.prev = up.last;
-    if (up.last) (*this)[up.last].next = id;
-    else up.first = id;
-    up.last = id;
+    item.prev = prev;
+    item.next = prev ? (*this)[prev].next : up.first;
+    (prev ? (*this)[prev].next : up.first) = id;
+    (item.next ? (*this)[item.next].prev : up.last) = id;
+}
+
+void Outline::unlink(ItemId id) {
+    Item& item = (*this)[id];
+    Item& up = (*this)[item.parent];
+    (item.prev ? (*this)[item.prev].next : up.first) = item.next;
+    (item.next ? (*this)[item.next].prev : up.last) = item.prev;
+    item.parent = item.prev = item.next = 0;
+}
+
+ItemId Outline::append(ItemId parent) {
+    ItemId id = create();
+    link(id, parent, (*this)[parent].last);
     return id;
 }
 
@@ -99,6 +116,13 @@ void Outline::setAttrs(ItemId id, std::string_view attrs) {
     if (attrs.empty() && !(*this)[id].extra) return;
     extraOf(id).attrs = pool_.add(attrs);
 }
+
+void Outline::restoreText(ItemId id, std::string_view stored) {
+    (*this)[id].textPtr = stored.data();
+    (*this)[id].textLen = uint32_t(stored.size());
+}
+
+void Outline::restoreNote(ItemId id, std::string_view stored) { extraOf(id).note = stored; }
 
 ItemId Outline::following(ItemId id, ItemId top) const {
     if ((*this)[id].first) return (*this)[id].first;

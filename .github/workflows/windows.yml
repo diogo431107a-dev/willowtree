@@ -31,3 +31,10 @@ jobs:
         with:
           name: willow
           path: out
+      - name: Print the pictures into the log
+        if: always() && contains(github.event.head_commit.message, '[pictures]')
+        shell: pwsh
+        run: |
+          Get-ChildItem out/*.png | ForEach-Object {
+            "PICTURE $($_.Name) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+          }

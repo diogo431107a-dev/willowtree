@@ -2,8 +2,31 @@
 
 A small, fast, offline outliner for Windows. Load an outline into memory, change it, save it.
 
-It is being built in steps. So far the file code works, and there is a small command line
-program to try it. The window comes next.
+One program file, nothing to install, and no other files left on the computer. It opens a
+million items in well under a second and uses no processor time while you think.
+
+## Keys
+
+They are the ones Yggdrasil uses.
+
+| Keys | Action |
+| --- | --- |
+| Enter | New item, splitting the text at the cursor |
+| Shift+Enter | Between the text and its note |
+| Tab, Shift+Tab | Indent, outdent |
+| Ctrl+Shift+Up, Down | Move the item with everything under it |
+| Ctrl+Up, Ctrl+Down | Fold, unfold |
+| Alt+Shift+Up, Down | Fold all, unfold all |
+| Ctrl+], Ctrl+[ (or Alt+Right, Left) | Zoom in, zoom out |
+| Ctrl+Enter | Complete |
+| Esc, then Shift+Up, Down | Select whole items |
+| Ctrl+Shift+C | Copy as OPML, ready to paste into Yggdrasil |
+| Ctrl+F, F3, Shift+F3 | Find, next, previous |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S | Save |
+| Ctrl+O, Ctrl+E | Open or import, export OPML |
+
+With the mouse: the arrow folds, the dot zooms in, and a file can be dropped on the window.
 
 ## .willow files are XML
 
@@ -42,7 +65,7 @@ top. Folds, dates and the position stay in `.willow` files and are left out of O
 
 Any XML can be read, and reading never stops at something unknown. Unknown attributes are
 kept with their item, unknown elements become items, and damaged files are read as far as
-they make sense. Whatever was not recognised is listed with its line number. Only
+they make sense. Whatever was not recognised is listed with its line number: click the yellow bar. Only
 comments and processing instructions are left out.
 
 ## Saving
@@ -55,8 +78,11 @@ ever written: no backup, no log, no settings.
 From a Visual Studio "x64 Native Tools" command prompt:
 
 ```bat
-build test
-build\willowfile.exe outline.opml outline.willow
+build
+build\willow.exe
 ```
+
+`build test` also runs the tests, and `build testwindow` drives the real window with real keys
+for about a minute, so keep your hands off the keyboard meanwhile.
 
 Nothing else is needed; there are no libraries to install.

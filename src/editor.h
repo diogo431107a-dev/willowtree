@@ -29,6 +29,7 @@ public:
 
     bool modified() const { return at_ != savedAt_; }
     void markSaved() { savedAt_ = at_; }
+    void markUnsaved() { savedAt_ = SIZE_MAX; }  // for an import, which has no file yet
 
     void setText(ItemId id, std::string_view text);
     void setNote(ItemId id, std::string_view note);

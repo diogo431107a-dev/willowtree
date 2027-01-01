@@ -13,4 +13,21 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          call build.bat test
+          call build.bat testwindow
+      - name: Collect the program and pictures
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory out -Force | Out-Null
+          Copy-Item build/willow.exe out -ErrorAction SilentlyContinue
+          Get-ChildItem build/window/*.bmp -ErrorAction SilentlyContinue | ForEach-Object {
+            $image = [System.Drawing.Image]::FromFile($_.FullName)
+            $image.Save("$PWD/out/$($_.BaseName).png")
+            $image.Dispose()
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: willow
+          path: out

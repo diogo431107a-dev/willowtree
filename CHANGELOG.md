@@ -3,7 +3,7 @@
 The middle number goes up for new features, the last one for fixes only. 1.0.0 will be the
 version to rely on.
 
-## Next
+## 0.3.0 (2027-01-01)
 
 - Opens Markdown files: headings and lists become the outline, code and tables go into notes.
 - Shows Markdown in colours while you write, with Papyre's rules and colours. View > Markdown colours turns it off.

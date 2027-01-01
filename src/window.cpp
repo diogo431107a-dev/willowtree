@@ -153,7 +153,6 @@ private:
     void load(ItemId id, bool note, size_t at);
     void loadEnd(ItemId id, bool note = false) { load(id, note, SIZE_MAX); }
     void commit();
-    void reload(size_t at = SIZE_MAX) { dirty_ = false; loadEnd(ed_.cursor()); if (at != SIZE_MAX) caret_ = anchor_ = std::min(at, buf_.size()); }
     IDWriteTextLayout* field() { Look& l = look(ed_.cursor()); return inNote_ ? l.note.get() : l.text.get(); }
 
     void type(std::wstring_view s);
@@ -323,7 +322,7 @@ Look& Window::look(ItemId id) {
         l.note->GetMetrics(&m);
         l.height += m.height + 2;
     }
-    l.height += header ? 2 * kRowGap : kRowGap;
+    l.height = std::ceil(l.height + (header ? 2 * kRowGap : kRowGap));  // whole units, so rows meet without a seam
     return l;
 }
 

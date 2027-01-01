@@ -23,7 +23,7 @@ jobs:
           Copy-Item build/willow.exe out -ErrorAction SilentlyContinue
           Get-ChildItem build/window/*.bmp -ErrorAction SilentlyContinue | ForEach-Object {
             $image = [System.Drawing.Image]::FromFile($_.FullName)
-            $image.Save("$PWD/out/$($_.BaseName).png")
+            $image.Save("$PWD/out/$($_.BaseName).png", [System.Drawing.Imaging.ImageFormat]::Png)
             $image.Dispose()
           }
       - uses: actions/upload-artifact@v4

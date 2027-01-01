@@ -107,8 +107,8 @@ for about a minute, so keep your hands off the keyboard meanwhile.
 
 Nothing else is needed; there are no libraries to install.
 
-To release a version: set its number in `src/version.h`, describe it in `CHANGELOG.md`, and push
-a tag such as `v0.2.0`. GitHub then builds it, tests it and publishes the zip.
+To release a version, describe it in `CHANGELOG.md` and set its number in `src/version.h`. Once
+that reaches `main`, GitHub builds it, tests it, tags it and publishes the zip by itself.
 
 ## License
 

@@ -37,11 +37,13 @@ jobs:
             "PICTURE $($_.Name) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
           }
 
-  # Only for a tag such as v0.2.0, and only if the build and its tests passed.
+  # On main, when src/version.h has a number that is not released yet, and only if the build
+  # and its tests passed. Change that number only when a new release is wanted.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    concurrency: release
     permissions:
       contents: write
     steps:
@@ -54,10 +56,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          grep -qF "L\"$version\"" src/version.h || { echo "src/version.h does not say $version"; exit 1; }
+          version=$(sed -n 's/^#define WILLOW_VERSION L"\(.*\)"/\1/p' src/version.h)
+          [ -n "$version" ] || { echo "No version in src/version.h"; exit 1; }
+          released=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+          if echo "$released" | grep -qxF "v$version"; then echo "$version is already released"; exit 0; fi
           awk -v v="$version" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has nothing about $version"; exit 1; }
           zip="WillowTree-$version-windows-x64.zip"
           zip -j "$zip" out/willow.exe LICENSE.txt release/README.txt
-          gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag --title "Willow Tree $version" --notes-file notes.md
+          gh release create "v$version" "$zip" --target "$GITHUB_SHA" --title "Willow Tree $version" --notes-file notes.md

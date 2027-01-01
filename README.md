@@ -23,10 +23,14 @@ They are the ones Yggdrasil uses.
 | Ctrl+Shift+C | Copy as OPML, ready to paste into Yggdrasil |
 | Ctrl+F, F3, Shift+F3 | Find, next, previous |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
+| F9 | Show or hide the sidebar |
 | Ctrl+S | Save |
 | Ctrl+O, Ctrl+E | Open or import, export OPML |
 
 With the mouse: the arrow folds, the dot zooms in, and a file can be dropped on the window.
+
+The sidebar shows the whole outline. Click an item to zoom into it, or Home to see everything.
+Its arrows open and close items there only, without folding anything in the outline itself.
 
 ## .willow files are XML
 
@@ -75,14 +79,14 @@ ever written: no backup, no log, no settings.
 
 ## Building
 
-From a Visual Studio "x64 Native Tools" command prompt:
+In PowerShell, with Visual Studio or its Build Tools installed:
 
-```bat
-build
-build\willow.exe
+```powershell
+.\build.ps1
+.\build\willow.exe
 ```
 
-`build test` also runs the tests, and `build testwindow` drives the real window with real keys
+`.\build.ps1 -Test` also runs the tests, and `-TestWindow` drives the real window with real keys
 for about a minute, so keep your hands off the keyboard meanwhile.
 
 Nothing else is needed; there are no libraries to install.

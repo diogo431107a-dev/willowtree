@@ -20,6 +20,7 @@ Editor::Editor() { open(Outline()); }
 
 void Editor::open(Outline o) {
     o_ = std::move(o);
+    shape_++;
     steps_.clear();
     at_ = savedAt_ = 0;
     if (!o_[0].first) o_.append(0);  // there is always a line to type on
@@ -131,6 +132,7 @@ void Editor::place(ItemId id, ItemId parent, ItemId prev) {
 }
 
 void Editor::applyPlace(ItemId id, ItemId parent, ItemId prev) {
+    shape_++;
     std::vector<ItemId> moving;
     bool inTree = o_[id].parent || o_[id].prev || o_[0].first == id;
     if (inTree) {

@@ -230,9 +230,9 @@ static void editing() {
     key(VK_UP, Ctrl);
     expect("fold", saved(), "a\xC3\xA7\xC3\xA3o [folded]\n-new one|first\nsecond [done]\n-b\nc\n");
     key(VK_DOWN, Ctrl);
-    click(22, 11);
+    click(256 + 22, 11);
     expect("fold with the mouse", saved(), "a\xC3\xA7\xC3\xA3o [folded]\n-new one|first\nsecond [done]\n-b\nc\n");
-    click(22, 11);
+    click(256 + 22, 11);
 
     key(VK_END, Ctrl);  // "c"
     key(VK_ESCAPE), key(VK_UP, Shift);
@@ -269,6 +269,28 @@ static void editing() {
     int files = 0;
     for (auto& e : fs::directory_iterator(dir)) files += e.path().extension() != ".bmp";
     expect("files left behind", std::to_string(files - 1), "0");
+}
+
+static void sidebar() {
+    write(file, "<outline text=\"a\"><outline text=\"b\"><outline text=\"d\"/></outline></outline><outline text=\"c\"/>");
+    start(file);
+    click(19, 50);  // the arrow of "a"
+    click(60, 78);  // "b", now below it
+    type(L"!");
+    key(VK_RETURN);
+    type(L"inside");
+    expect("zoom from the sidebar", saved(), "a\n-b!\n--inside\n--d\nc\n");
+    picture("sidebar");
+    click(60, 106);  // "c"; "b" stays closed, so the new item did not move it
+    type(L"!");
+    expect("the sidebar follows", saved(), "a\n-b!\n--inside\n--d\nc!\n");
+    click(60, 22);  // Home
+    type(L"!");
+    expect("Home", saved(), "a!\n-b!\n--inside\n--d\nc!\n");
+    key(VK_F9);
+    click(22, 11);  // without the sidebar, this is the arrow of "a" in the outline
+    expect("hiding the sidebar", saved(), "a! [folded]\n-b!\n--inside\n--d\nc!\n");
+    stop();
 }
 
 static void importing() {
@@ -339,6 +361,7 @@ int wmain(int argc, wchar_t** argv) {
     fs::create_directories(dir);
     file = dir / "test.willow";
     editing();
+    sidebar();
     importing();
     large();
     std::printf("%d window checks, %d failed\n", checks, failures);

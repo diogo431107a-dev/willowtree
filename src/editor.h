@@ -23,6 +23,7 @@ public:
     size_t rowOf(ItemId id) const;  // rows().size() if it is not on show
     int depthOf(ItemId id) const;   // 0 for the outermost rows
     ItemId zoom() const { return o_.zoom; }
+    uint64_t shape() const { return shape_; }  // changes whenever items appear, move or go
 
     ItemId cursor() const { return o_.cursor; }
     void setCursor(ItemId id) { o_.cursor = id; }
@@ -81,6 +82,7 @@ private:
     std::vector<ItemId> rows_;
     mutable size_t rowHint_ = 0;
     bool rowsStale_ = false;
+    uint64_t shape_ = 0;
     std::vector<Step> steps_;
     size_t at_ = 0, savedAt_ = 0;
 

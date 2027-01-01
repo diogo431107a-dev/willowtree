@@ -72,10 +72,11 @@ bool down(int key) { return GetKeyState(key) < 0; }
 enum Command {
     kNew = 100, kOpen, kSave, kSaveAs, kExport, kExit,
     kUndo, kRedo, kCut, kCopy, kCopyOpml, kPaste, kSelectAll, kFind, kFindNext, kFindPrevious,
-    kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut,
+    kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar,
 };
 
 constexpr float kMargin = 16, kIndentWidth = 24, kBullet = 30, kRowGap = 5, kBar = 30;
+constexpr float kSideWidth = 256, kSideRow = 28, kSideTop = 8;
 const wchar_t kClass[] = L"WillowTree";
 
 // One row, laid out for drawing.
@@ -102,7 +103,7 @@ private:
     float dpi_ = 96;
     Com<ID2D1Factory> d2d_;
     Com<IDWriteFactory> dwrite_;
-    Com<IDWriteTextFormat> textFormat_, noteFormat_, headFormat_, barFormat_;
+    Com<IDWriteTextFormat> textFormat_, noteFormat_, headFormat_, barFormat_, sideFormat_;
     Com<ID2D1HwndRenderTarget> target_;
     Com<ID2D1SolidColorBrush> brush_;
     std::unordered_map<ItemId, Look> looks_;
@@ -125,12 +126,23 @@ private:
 
     size_t topRow_ = 0;
     float topOffset_ = 0;
-    int wheel_ = 0;
+    float sideWheel_ = 0;
     wstring shownTitle_;
+
+    // The sidebar: a second view of the tree with folds of its own. Row 0 is Home.
+    struct SideRow { ItemId id; int depth; };
+    bool side_ = true, sideStale_ = true;
+    HWND sideBar_ = nullptr;
+    std::vector<SideRow> sideRows_;
+    std::unordered_set<ItemId> sideOpen_;
+    uint64_t sideShape_ = 0;
+    ItemId sideZoom_ = 0;
+    int sideTop_ = 0, sidePage_ = 1;
 
     // Geometry, in units of 1/96 inch.
     float width() const { RECT r; GetClientRect(hwnd_, &r); return r.right * 96 / dpi_; }
     float fullHeight() const { RECT r; GetClientRect(hwnd_, &r); return r.bottom * 96 / dpi_; }
+    float left() const { return side_ ? std::min(kSideWidth, std::floor(width() / 3)) : 0; }
     float top() const { return (ed_.zoom() ? 26.f : 0.f) + (findOpen() ? 34.f : 0.f); }
     float bottom() const { return fullHeight() - (bar_.empty() ? 0 : kBar); }
     bool findOpen() const { return findBox_ && IsWindowVisible(findBox_); }
@@ -142,6 +154,12 @@ private:
     Look& look(ItemId id);
     void paint();
     void drawRow(ItemId id, float y);
+    void drawArrow(float x, float y, bool folded);
+    void drawSide();
+    void updateSide();
+    void scrollSide(int to);
+    void clickSide(float x, float y);
+    void goTo(ItemId id);
     void drawField(IDWriteTextLayout* l, float x, float y, bool active, D2D1_COLOR_F color);
     void changed(bool follow = true);
     void updateScrollBar();
@@ -179,6 +197,7 @@ private:
     void copy(bool cut);
     void paste();
     void showFind();
+    void placeFind();
     void hideFind();
     void findNext(bool backwards);
 
@@ -220,7 +239,8 @@ void Window::createMenu() {
     add(L"&Item", popup({{kDone, L"&Complete\tCtrl+Enter"}, {kNote, L"&Note\tShift+Enter"}, {}, {kIndent, L"&Indent\tTab"}, {kOutdent, L"&Outdent\tShift+Tab"},
                          {kUp, L"Move &up\tCtrl+Shift+Up"}, {kDown, L"Move &down\tCtrl+Shift+Down"}, {}, {kFold, L"&Fold\tCtrl+Up"}, {kUnfold, L"Unfo&ld\tCtrl+Down"},
                          {kFoldAll, L"Fold all\tAlt+Shift+Up"}, {kUnfoldAll, L"Unfold all\tAlt+Shift+Down"}, {}, {kZoomIn, L"&Zoom in\tCtrl+]"}, {kZoomOut, L"Zoom ou&t\tCtrl+["}}));
-    AppendMenuW(bar, MF_STRING, kSave, L"Save");  // the button
+    add(L"&View", popup({{kSidebar, L"&Sidebar\tF9"}}));
+    CheckMenuItem(bar, kSidebar, MF_CHECKED);
     SetMenu(hwnd_, bar);
 }
 
@@ -233,6 +253,12 @@ void Window::createFonts() {
     make(headFormat_, 21, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     make(barFormat_, 13, DWRITE_FONT_WEIGHT_NORMAL);
     barFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    make(sideFormat_, 13.5f, DWRITE_FONT_WEIGHT_NORMAL);
+    sideFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    Com<IDWriteInlineObject> dots;
+    dwrite_->CreateEllipsisTrimmingSign(sideFormat_.get(), dots.put());
+    DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    sideFormat_->SetTrimming(&trimming, dots.get());
 }
 
 bool Window::createTarget() {
@@ -270,7 +296,7 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
     ReleaseDC(nullptr, screen);
     auto px = [&](int v) { return int(v * dpi_ / 96); };
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"Willow Tree", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                    px(900), px(700), nullptr, nullptr, instance, nullptr);
+                    px(1100), px(700), nullptr, nullptr, instance, nullptr);
     if (!hwnd_) return 1;
     // Keep the whole window above the taskbar on small screens.
     RECT area, place;
@@ -280,6 +306,7 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
     if (place.right > area.right || place.bottom > area.bottom)
         SetWindowPos(hwnd_, nullptr, std::min(place.left, area.right - w), std::min(place.top, area.bottom - h), w, h, SWP_NOZORDER);
     createMenu();
+    sideBar_ = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT, 0, 0, 0, 0, hwnd_, nullptr, instance, nullptr);
     loadEnd(ed_.cursor());
     if (file) openFile(file);
     updateTitle();
@@ -305,9 +332,10 @@ Look& Window::look(ItemId id) {
     const Item& item = ed_.outline()[id];
     string_view note = ed_.outline().note(id);
     bool current = id == ed_.cursor(), header = id == ed_.zoom();
-    float full = width();
+    float edge = left(), full = width() - edge;
     float x = header ? kMargin : kMargin + std::min(ed_.depthOf(id) * kIndentWidth, full / 2) + kBullet;
     float w = full - x - kMargin;
+    x += edge;
     uint64_t version = current ? version_ : 0;
     if (looks_.size() > 400) looks_.clear();
     Look& l = looks_[id];
@@ -356,6 +384,15 @@ void Window::drawField(IDWriteTextLayout* l, float x, float y, bool active, D2D1
     }
 }
 
+void Window::drawArrow(float x, float y, bool folded) {
+    brush_->SetColor(D2D1::ColorF(0x8A9099));
+    auto line = [&](float x1, float y1, float x2, float y2) {
+        target_->DrawLine(D2D1::Point2F(x + x1, y + y1), D2D1::Point2F(x + x2, y + y2), brush_.get(), 1.3f);
+    };
+    if (folded) line(-1.5f, -3.5f, 2, 0), line(2, 0, -1.5f, 3.5f);
+    else line(-3.5f, -1.5f, 0, 2), line(0, 2, 3.5f, -1.5f);
+}
+
 void Window::drawRow(ItemId id, float y) {
     Look& l = look(id);
     const Item& item = ed_.outline()[id];
@@ -368,13 +405,7 @@ void Window::drawRow(ItemId id, float y) {
                 brush_->SetColor(D2D1::ColorF(0xD3D8DE));
                 target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 7, 7), brush_.get());
             }
-            brush_->SetColor(D2D1::ColorF(0x8A9099));
-            float ax = cx - 13;
-            auto line = [&](float x1, float y1, float x2, float y2) {
-                target_->DrawLine(D2D1::Point2F(ax + x1, cy + y1), D2D1::Point2F(ax + x2, cy + y2), brush_.get(), 1.3f);
-            };
-            if (folded) line(-1.5f, -3.5f, 2, 0), line(2, 0, -1.5f, 3.5f);
-            else line(-3.5f, -1.5f, 0, 2), line(0, 2, 3.5f, -1.5f);
+            drawArrow(cx - 13, cy, folded);
         }
         brush_->SetColor(D2D1::ColorF(0x5B626B));
         target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.8f, 2.8f), brush_.get());
@@ -389,7 +420,7 @@ void Window::paint() {
     if (createTarget()) {
         target_->BeginDraw();
         target_->Clear(D2D1::ColorF(0xFFFFFF));
-        float w = width(), y = top() - topOffset_, end = bottom();
+        float w = width(), edge = left(), y = top() - topOffset_, end = bottom();
 
         // Selected items, with everything under them, get a background.
         const Outline& o = ed_.outline();
@@ -408,7 +439,7 @@ void Window::paint() {
                 while (up && o[up].parent != o[first].parent) up = o[up].parent;
                 if (up && chosen.count(up)) {
                     brush_->SetColor(D2D1::ColorF(0xDCEBFF));
-                    target_->FillRectangle(D2D1::RectF(0, y, w, y + h), brush_.get());
+                    target_->FillRectangle(D2D1::RectF(edge, y, w, y + h), brush_.get());
                 }
             }
             drawRow(id, y);
@@ -417,7 +448,7 @@ void Window::paint() {
 
         if (top() > 0) {
             brush_->SetColor(D2D1::ColorF(0xF3F4F6));
-            target_->FillRectangle(D2D1::RectF(0, 0, w, top()), brush_.get());
+            target_->FillRectangle(D2D1::RectF(edge, 0, w, top()), brush_.get());
         }
         if (ed_.zoom()) {
             wstring trail;
@@ -427,11 +458,12 @@ void Window::paint() {
                 if (name.size() > 40) name = name.substr(0, 40) + L"\x2026";
                 trail = L"  \x203A  " + name + trail;
             }
-            trail = L"\x2190  All" + trail;
+            trail = L"\x2190  Home" + trail;
             auto l = layout(trail, barFormat_.get(), w);
             brush_->SetColor(D2D1::ColorF(0x1A5FB4));
-            target_->DrawTextLayout(D2D1::Point2F(kMargin, top() - 22), l.get(), brush_.get());
+            target_->DrawTextLayout(D2D1::Point2F(edge + kMargin, top() - 22), l.get(), brush_.get());
         }
+        if (edge > 0) drawSide();
         if (!bar_.empty()) {
             brush_->SetColor(D2D1::ColorF(0xFFF4CC));
             target_->FillRectangle(D2D1::RectF(0, end, w, end + kBar), brush_.get());
@@ -448,6 +480,103 @@ void Window::paint() {
         }
     }
     EndPaint(hwnd_, &ps);
+}
+
+// ---- The sidebar --------------------------------------------------------------
+
+// Brings the rows, the scroll bar and the find box up to date. Cheap when nothing moved.
+void Window::updateSide() {
+    if (findOpen()) placeFind();
+    if (left() <= 0) {
+        ShowWindow(sideBar_, SW_HIDE);
+        return;
+    }
+    const Outline& o = ed_.outline();
+    bool moved = ed_.zoom() != sideZoom_;
+    if (moved && ed_.zoom())
+        for (ItemId up = o[ed_.zoom()].parent; up; up = o[up].parent) sideOpen_.insert(up);
+    sideZoom_ = ed_.zoom();
+    if (moved || sideStale_ || sideShape_ != ed_.shape()) {
+        sideStale_ = false;
+        sideShape_ = ed_.shape();
+        sideRows_.assign(1, {0, 0});
+        int depth = 0;
+        for (ItemId at = o[0].first; at;) {
+            sideRows_.push_back({at, depth});
+            if (o[at].first && sideOpen_.count(at)) {
+                at = o[at].first, depth++;
+                continue;
+            }
+            while (at && !o[at].next) at = o[at].parent, depth--;
+            if (at) at = o[at].next;
+        }
+    }
+    sidePage_ = std::max(1, int((bottom() - kSideTop) / kSideRow));
+    if (moved) {
+        int row = 0;
+        while (row < int(sideRows_.size()) && sideRows_[row].id != sideZoom_) row++;
+        if (row < sideTop_) sideTop_ = row;
+        else if (row >= sideTop_ + sidePage_) sideTop_ = row - sidePage_ / 2;
+    }
+    scrollSide(sideTop_);
+}
+
+void Window::scrollSide(int to) {
+    int count = int(sideRows_.size());
+    sideTop_ = std::clamp(to, 0, std::max(0, count - sidePage_));
+    SCROLLINFO si{sizeof si, SIF_ALL, 0, count - 1, UINT(sidePage_), sideTop_, 0};
+    SetScrollInfo(sideBar_, SB_CTL, &si, TRUE);
+    int wide = GetSystemMetrics(SM_CXVSCROLL), x = int((left() - 1) * dpi_ / 96) - wide;
+    MoveWindow(sideBar_, x, 0, wide, int(bottom() * dpi_ / 96), TRUE);
+    ShowWindow(sideBar_, count > sidePage_ ? SW_SHOWNA : SW_HIDE);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void Window::drawSide() {
+    const Outline& o = ed_.outline();
+    float edge = left(), end = bottom(), y = kSideTop;
+    float right = edge - 8 - (int(sideRows_.size()) > sidePage_ ? GetSystemMetrics(SM_CXVSCROLL) * 96 / dpi_ : 0);
+    for (size_t i = sideTop_; i < sideRows_.size() && y < end; i++, y += kSideRow) {
+        auto [id, depth] = sideRows_[i];
+        if (id == ed_.zoom()) {
+            brush_->SetColor(D2D1::ColorF(0xE9ECEF));
+            target_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(8, y, right, y + kSideRow), 4, 4), brush_.get());
+        }
+        float x = 28 + std::min(depth * 12.f, edge / 2);
+        if (id && o[id].first) drawArrow(x - 9, y + kSideRow / 2, !sideOpen_.count(id));
+        // No row is wide enough for more than the first few words.
+        wstring text = !id ? L"Home" : id == ed_.cursor() && !inNote_ ? buf_.substr(0, 200) : wide(o[id].text().substr(0, 200));
+        bool done = id && o[id].flags & kComplete;
+        if (text.empty()) text = L"Untitled", done = true;
+        auto l = layout(text, sideFormat_.get(), right - x - 4);
+        if (id == ed_.zoom()) l->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, {0, UINT32(text.size())});
+        brush_->SetColor(D2D1::ColorF(done ? 0x9AA0A8 : 0x3F4650));
+        target_->DrawTextLayout(D2D1::Point2F(x, y + 4), l.get(), brush_.get(), D2D1_DRAW_TEXT_OPTIONS(4));
+    }
+    brush_->SetColor(D2D1::ColorF(0xE1E4E8));
+    target_->FillRectangle(D2D1::RectF(edge - 1, 0, edge, end), brush_.get());
+}
+
+void Window::clickSide(float x, float y) {
+    int row = sideTop_ + int(std::floor((y - kSideTop) / kSideRow));
+    if (y < kSideTop || row >= int(sideRows_.size())) return;
+    auto [id, depth] = sideRows_[row];
+    float textX = 28 + std::min(depth * 12.f, left() / 2);
+    if (id && ed_.outline()[id].first && x >= textX - 18 && x < textX) {
+        if (!sideOpen_.erase(id)) sideOpen_.insert(id);
+        sideStale_ = true;
+        return updateSide();
+    }
+    goTo(id);
+}
+
+// Zooms into an item, or shows everything for 0.
+void Window::goTo(ItemId id) {
+    commit();
+    ed_.zoomTo(id);
+    loadEnd(ed_.rows().front());
+    topRow_ = 0, topOffset_ = 0;
+    changed();
 }
 
 // ---- Scrolling --------------------------------------------------------------
@@ -513,6 +642,7 @@ void Window::updateTitle() {
 
 void Window::changed(bool follow) {
     topRow_ = std::min(topRow_, ed_.rows().size() - 1);
+    updateSide();
     if (follow) scrollToCaret();
     updateScrollBar();
     updateTitle();
@@ -822,14 +952,14 @@ void Window::command(int id) {
             changed();
             break;
         case kZoomIn:
-            if (ed_.zoom() == ed_.cursor()) break;
-            commit();
-            ed_.zoomTo(ed_.cursor());
-            loadEnd(ed_.cursor());
-            topRow_ = 0, topOffset_ = 0;
-            changed();
+            if (ed_.zoom() != ed_.cursor()) goTo(ed_.cursor());
             break;
         case kZoomOut: zoomOut(); break;
+        case kSidebar:
+            side_ = !side_;
+            CheckMenuItem(GetMenu(hwnd_), kSidebar, side_ ? MF_CHECKED : MF_UNCHECKED);
+            changed(false);
+            break;
     }
 }
 
@@ -889,6 +1019,7 @@ bool Window::key(WPARAM vk) {
         if (c == '[') return command(kZoomOut), true;
     }
     if (vk == VK_F3) return command(shift ? kFindPrevious : kFindNext), true;
+    if (vk == VK_F9) return command(kSidebar), true;
     if (vk == VK_TAB) return command(shift ? kOutdent : kIndent), true;
     if (blocks_) return blockKey(vk);
 
@@ -1024,11 +1155,16 @@ void Window::showFind() {
     if (boxFont_) DeleteObject(boxFont_);
     boxFont_ = CreateFontW(-int(15 * dpi_ / 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     SendMessageW(findBox_, WM_SETFONT, WPARAM(boxFont_), FALSE);
-    auto px = [&](float v) { return int(v * dpi_ / 96); };
-    SetWindowPos(findBox_, nullptr, px(kMargin), px(4), px(320), px(26), SWP_NOZORDER | SWP_SHOWWINDOW);
+    placeFind();
+    ShowWindow(findBox_, SW_SHOW);
     SendMessageW(findBox_, EM_SETSEL, 0, -1);
     SetFocus(findBox_);
     changed();
+}
+
+void Window::placeFind() {
+    auto px = [&](float v) { return int(v * dpi_ / 96); };
+    SetWindowPos(findBox_, nullptr, px(left() + kMargin), px(4), px(320), px(26), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void Window::hideFind() {
@@ -1056,6 +1192,7 @@ void Window::findNext(bool backwards) {
 LRESULT Window::findBoxKey(HWND box, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_F3)) return findNext(down(VK_SHIFT)), 0;
     if (msg == WM_KEYDOWN && wp == VK_ESCAPE) return hideFind(), 0;
+    if (msg == WM_KEYDOWN && wp == VK_F9) return command(kSidebar), 0;
     if (msg == WM_KEYDOWN && down(VK_CONTROL) && (wp == 'S' || wp == 'F')) return command(wp == 'S' ? kSave : kFind), 0;
     if (msg == WM_CHAR && (wp == L'\r' || wp == 27 || wp == 19 || wp == 6)) return 0;
     return CallWindowProcW(editProc, box, msg, wp, lp);
@@ -1093,6 +1230,7 @@ void Window::mouseDown(float x, float y, bool twice) {
         bar_.clear();
         return changed(false);
     }
+    if (x < left()) return clickSide(x, y);
     if (y < top()) {
         if (ed_.zoom() && y >= top() - 26) zoomOut();
         return;
@@ -1176,6 +1314,8 @@ void Window::openFile(const std::filesystem::path& path) {
     uint32_t count = r.outline.count();
     dirty_ = false;
     looks_.clear();
+    sideOpen_.clear();
+    sideTop_ = 0, sideZoom_ = 0;
     version_++;
     ed_.open(std::move(r.outline));
     if (!own) ed_.markUnsaved();
@@ -1246,7 +1386,7 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND: return 1;
         case WM_SIZE:
             if (target_) target_->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
-            if (wp != SIZE_MINIMIZED) updateScrollBar();
+            if (wp != SIZE_MINIMIZED && sideBar_) updateSide(), updateScrollBar();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         case WM_DPICHANGED: {
@@ -1278,6 +1418,17 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_VSCROLL: {
             SCROLLINFO si{sizeof si, SIF_TRACKPOS, 0, 0, 0, 0, 0};
+            if (HWND(lp) == sideBar_ && lp) {
+                GetScrollInfo(sideBar_, SB_CTL, &si);
+                switch (LOWORD(wp)) {
+                    case SB_LINEUP: scrollSide(sideTop_ - 1); break;
+                    case SB_LINEDOWN: scrollSide(sideTop_ + 1); break;
+                    case SB_PAGEUP: scrollSide(sideTop_ - sidePage_); break;
+                    case SB_PAGEDOWN: scrollSide(sideTop_ + sidePage_); break;
+                    case SB_THUMBTRACK: scrollSide(si.nTrackPos); break;
+                }
+                return 0;
+            }
             float space = bottom() - top();
             switch (LOWORD(wp)) {
                 case SB_LINEUP: scrollBy(-40); break;
@@ -1297,7 +1448,18 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             UINT lines = 3;
             SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
             if (lines > 20) lines = 20;
-            scrollBy(-GET_WHEEL_DELTA_WPARAM(wp) / 120.f * lines * 25);
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd_, &p);
+            float turned = -GET_WHEEL_DELTA_WPARAM(wp) / 120.f * lines;
+            if (p.x >= 0 && unit(p.x) < left()) {
+                // Touchpads send many small turns; keep what is less than a row.
+                sideWheel_ += turned;
+                int rows = int(sideWheel_);
+                sideWheel_ -= rows;
+                scrollSide(sideTop_ + rows);
+            } else {
+                scrollBy(turned * 25);
+            }
             return 0;
         }
         case WM_LBUTTONDOWN: {

@@ -10,10 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build and test
-        shell: cmd
-        run: |
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          call build.bat testwindow
+        shell: powershell
+        run: .\build.ps1 -TestWindow
       - name: Collect the program and pictures
         if: always()
         shell: pwsh

@@ -19,6 +19,9 @@ They are the ones Yggdrasil uses.
 | Alt+Shift+Up, Down | Fold all, unfold all |
 | Ctrl+], Ctrl+[ (or Alt+Right, Left) | Zoom in, zoom out |
 | Ctrl+Enter | Complete |
+| Ctrl+D (or Alt+M) | Duplicate the item with everything under it |
+| Ctrl+Shift+U, Ctrl+U | Uppercase, lowercase |
+| Ctrl+=, Ctrl+-, Ctrl+0 (or Ctrl+wheel) | Larger, smaller, normal text |
 | Esc, then Shift+Up, Down | Select whole items |
 | Ctrl+Shift+C | Copy as OPML, ready to paste into Yggdrasil |
 | Ctrl+F, F3, Shift+F3 | Find, next, previous |
@@ -81,7 +84,7 @@ ever written: no backup, no log.
 
 ## Settings
 
-The window's place, the sidebar and the last ten files are kept in the registry, under
+The window's place, the font (View > Font), the sidebar and the last ten files are kept in the registry, under
 `HKEY_CURRENT_USER\Software\Willow Tree`. Delete that key to start afresh.
 
 `.willow` files get their own icon after you choose Willow Tree once under "Open with", with

@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
+#include <dlgs.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <shellapi.h>
@@ -84,6 +85,7 @@ enum Command {
     kNew = 100, kOpen, kSave, kSaveAs, kExport, kExit,
     kUndo, kRedo, kCut, kCopy, kCopyOpml, kPaste, kSelectAll, kFind, kFindNext, kFindPrevious,
     kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar, kKeys, kAbout,
+    kDelete, kDuplicate, kUpper, kLower, kFont, kLarger, kSmaller, kNormalSize,
     kRecent = 1000, kRecentEnd = 1010,  // the last is their separator
 };
 
@@ -184,6 +186,14 @@ private:
     bool inNote_ = false, dirty_ = false;
     size_t caret_ = 0, anchor_ = 0;
     uint64_t version_ = 1;
+
+    // The font of the outline. The sidebar and the bars keep theirs, like menus.
+    wstring fontName_ = L"Segoe UI";
+    DWORD fontSize_ = 1125;  // hundredths of a point
+    int larger_ = 0;         // points added with Ctrl+= and the like; not kept
+    float scale_ = 1;        // against the 15 units the spacing was made for
+    float line_ = 20, middle_ = 11;  // height of a line, and where its bullet goes
+    float sizeWheel_ = 0;
     ULONGLONG lastTyped_ = 0;
     float goalX_ = -1;
 
@@ -227,6 +237,12 @@ private:
     void openRecent(size_t index);
     void newWindow(const wstring& file);
     void createFonts();
+    void createTextFonts();
+    void textFontChanged();
+    void chooseFont();
+    void resizeText(int step);
+    void changeCase(DWORD how);
+    void contextMenu(LPARAM at);
     bool createTarget();
     Com<IDWriteTextLayout> layout(std::wstring_view s, IDWriteTextFormat* format, float w);
     Look& look(ItemId id);
@@ -340,11 +356,13 @@ void Window::createMenu() {
                          {kSaveAs, L"Save &as...\tCtrl+Shift+S"}, {kExport, L"&Export OPML...\tCtrl+E"}, {}, {kExit, L"E&xit"}}));
     add(L"&Edit", popup({{kUndo, L"&Undo\tCtrl+Z"}, {kRedo, L"&Redo\tCtrl+Y"}, {}, {kCut, L"Cu&t\tCtrl+X"}, {kCopy, L"&Copy\tCtrl+C"},
                          {kCopyOpml, L"Copy as &OPML\tCtrl+Shift+C"}, {kPaste, L"&Paste\tCtrl+V"}, {kSelectAll, L"Select &all\tCtrl+A"}, {},
+                         {kUpper, L"Uppe&rcase\tCtrl+Shift+U"}, {kLower, L"&Lowercase\tCtrl+U"}, {},
                          {kFind, L"&Find...\tCtrl+F"}, {kFindNext, L"Find &next\tF3"}, {kFindPrevious, L"Find pre&vious\tShift+F3"}}));
-    add(L"&Item", popup({{kDone, L"&Complete\tCtrl+Enter"}, {kNote, L"&Note\tShift+Enter"}, {}, {kIndent, L"&Indent\tTab"}, {kOutdent, L"&Outdent\tShift+Tab"},
+    add(L"&Item", popup({{kDone, L"&Complete\tCtrl+Enter"}, {kNote, L"&Note\tShift+Enter"}, {kDuplicate, L"&Duplicate\tCtrl+D"}, {}, {kIndent, L"&Indent\tTab"}, {kOutdent, L"&Outdent\tShift+Tab"},
                          {kUp, L"Move &up\tCtrl+Shift+Up"}, {kDown, L"Move &down\tCtrl+Shift+Down"}, {}, {kFold, L"&Fold\tCtrl+Up"}, {kUnfold, L"Unfo&ld\tCtrl+Down"},
                          {kFoldAll, L"Fold all\tAlt+Shift+Up"}, {kUnfoldAll, L"Unfold all\tAlt+Shift+Down"}, {}, {kZoomIn, L"&Zoom in\tCtrl+]"}, {kZoomOut, L"Zoom ou&t\tCtrl+["}}));
-    add(L"&View", popup({{kSidebar, L"&Sidebar\tF9"}}));
+    add(L"&View", popup({{kSidebar, L"&Sidebar\tF9"}, {}, {kFont, L"&Font..."}, {kLarger, L"&Larger text\tCtrl+="}, {kSmaller, L"S&maller text\tCtrl+-"},
+                         {kNormalSize, L"&Normal text size\tCtrl+0"}}));
     add(L"&Help", popup({{kKeys, L"&Keyboard shortcuts\tF1"}, {kAbout, L"&About\tF12"}}));
     SetMenu(hwnd_, bar);
 }
@@ -353,9 +371,7 @@ void Window::createFonts() {
     auto make = [&](Com<IDWriteTextFormat>& f, float size, DWRITE_FONT_WEIGHT weight) {
         dwrite_->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"", f.put());
     };
-    make(textFormat_, 15, DWRITE_FONT_WEIGHT_NORMAL);
-    make(noteFormat_, 13, DWRITE_FONT_WEIGHT_NORMAL);
-    make(headFormat_, 21, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    createTextFonts();
     make(barFormat_, 13, DWRITE_FONT_WEIGHT_NORMAL);
     barFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     make(sideFormat_, 13.5f, DWRITE_FONT_WEIGHT_NORMAL);
@@ -364,6 +380,95 @@ void Window::createFonts() {
     dwrite_->CreateEllipsisTrimmingSign(sideFormat_.get(), dots.put());
     DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     sideFormat_->SetTrimming(&trimming, dots.get());
+}
+
+void Window::createTextFonts() {
+    wstring family = L"Segoe UI";
+    auto weight = DWRITE_FONT_WEIGHT_NORMAL;
+    auto stretch = DWRITE_FONT_STRETCH_NORMAL;
+    if (fontName_ != family) {
+        // The dialog lists "Segoe UI Light"; to DirectWrite that is the light weight of Segoe UI.
+        Com<IDWriteGdiInterop> gdi;
+        Com<IDWriteFont> font;
+        Com<IDWriteFontFamily> of;
+        Com<IDWriteLocalizedStrings> names;
+        wchar_t name[200];
+        LOGFONTW f{};
+        f.lfWeight = FW_NORMAL;
+        f.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(f.lfFaceName, fontName_.c_str(), LF_FACESIZE);
+        dwrite_->GetGdiInterop(gdi.put());
+        if (SUCCEEDED(gdi->CreateFontFromLOGFONT(&f, font.put())) && SUCCEEDED(font->GetFontFamily(of.put())) &&
+            SUCCEEDED(of->GetFamilyNames(names.put())) && SUCCEEDED(names->GetString(0, name, 200)))
+            family = name, weight = font->GetWeight(), stretch = font->GetStretch();
+    }
+    scale_ = std::max(6.f, fontSize_ / 100.f + larger_) * 96 / 72 / 15;
+    auto make = [&](Com<IDWriteTextFormat>& f, float size, DWRITE_FONT_WEIGHT w) {
+        dwrite_->CreateTextFormat(family.c_str(), nullptr, w, DWRITE_FONT_STYLE_NORMAL, stretch, size * scale_, L"", f.put());
+    };
+    make(textFormat_, 15, weight);
+    make(noteFormat_, 13, weight);
+    make(headFormat_, 21, std::max(weight, DWRITE_FONT_WEIGHT_SEMI_BOLD));
+    DWRITE_LINE_METRICS m{};
+    UINT32 n;
+    layout(L"x", textFormat_.get(), 100)->GetLineMetrics(&m, 1, &n);
+    line_ = m.height;
+    middle_ = m.baseline - 15 * scale_ * 0.35f;  // half the height of a capital
+}
+
+void Window::textFontChanged() {
+    createTextFonts();
+    looks_.clear();
+    scrollBy(0);
+    changed(false);
+}
+
+void Window::resizeText(int step) {
+    int to = step ? std::clamp(larger_ + step, -10, 20) : 0;
+    if (to == larger_ || (step < 0 && fontSize_ / 100.f + to < 6)) return;
+    larger_ = to;
+    textFontChanged();
+}
+
+// Leaves only the font and the size in Windows' own dialog, as in Papyre.
+UINT_PTR CALLBACK fontDialog(HWND h, UINT m, WPARAM, LPARAM) {
+    if (m != WM_INITDIALOG) return 0;
+    RECT style;
+    GetWindowRect(GetDlgItem(h, cmb2), &style);
+    for (int id : {int(stc1), int(cmb1)}) {
+        RECT r;
+        HWND c = GetDlgItem(h, id);
+        GetWindowRect(c, &r);
+        SetWindowPos(c, nullptr, 0, 0, style.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    for (int id : {int(cmb2), int(cmb5)}) {
+        HWND list = GetDlgItem(h, id);
+        ShowWindow(GetWindow(list, GW_HWNDPREV), SW_HIDE);  // its label
+        ShowWindow(list, SW_HIDE);
+    }
+    return 0;
+}
+
+void Window::chooseFont() {
+    LOGFONTW f{};
+    HDC dc = GetDC(hwnd_);
+    f.lfHeight = -MulDiv(int(fontSize_), GetDeviceCaps(dc, LOGPIXELSY), 7200);
+    ReleaseDC(hwnd_, dc);
+    f.lfWeight = FW_NORMAL;
+    f.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(f.lfFaceName, fontName_.c_str(), LF_FACESIZE);
+    CHOOSEFONTW c{};
+    c.lStructSize = sizeof c;
+    c.hwndOwner = hwnd_;
+    c.lpLogFont = &f;
+    c.lpfnHook = fontDialog;
+    c.Flags = CF_SCREENFONTS | CF_SCALABLEONLY | CF_INITTOLOGFONTSTRUCT | CF_NOVERTFONTS | CF_NOSCRIPTSEL | CF_FORCEFONTEXIST | CF_ENABLEHOOK;
+    if (!ChooseFontW(&c)) return;
+    fontName_ = f.lfFaceName;
+    fontSize_ = DWORD(c.iPointSize) * 10;
+    textFontChanged();
+    RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey(), L"Font", REG_SZ, fontName_.c_str(), DWORD((fontName_.size() + 1) * 2));
+    writeSetting(L"FontSize", REG_DWORD, fontSize_);
 }
 
 bool Window::createTarget() {
@@ -385,6 +490,10 @@ void Window::fillMenu(HMENU menu) {
     can(kRedo, !dirty_ && ed_.canRedo());
     can(kCut, chosen);
     can(kCopy, chosen);
+    can(kDelete, chosen);
+    can(kUpper, !blocks_ && chosen);
+    can(kLower, !blocks_ && chosen);
+    can(kDuplicate, ed_.cursor() != ed_.zoom());
     can(kPaste, IsClipboardFormatAvailable(CF_UNICODETEXT));
     can(kZoomIn, ed_.zoom() != ed_.cursor());
     can(kZoomOut, ed_.zoom() != 0);
@@ -501,12 +610,17 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
         MessageBoxW(nullptr, L"Direct2D could not be started on this computer.", L"Willow Tree", MB_ICONERROR);
         return 1;
     }
+    DWORD value;
+    wchar_t font[LF_FACESIZE]{};
+    DWORD bytes = sizeof font;
+    if (readSetting(L"FontSize", RRF_RT_REG_DWORD, value) && value >= 100 && value <= 100000 &&
+        RegGetValueW(HKEY_CURRENT_USER, settingsKey(), L"Font", RRF_RT_REG_SZ, nullptr, font, &bytes) == ERROR_SUCCESS && *font)
+        fontName_ = font, fontSize_ = value;
     createFonts();
 
     HDC screen = GetDC(nullptr);
     dpi_ = float(GetDeviceCaps(screen, LOGPIXELSX));
     ReleaseDC(nullptr, screen);
-    DWORD value;
     if (readSetting(L"Sidebar", RRF_RT_REG_DWORD, value)) side_ = value != 0;
     if (readSetting(L"SidebarWidth", RRF_RT_REG_DWORD, value) && value >= 120 && value <= 2000) sideWidth_ = float(value);
     createWindow(instance);
@@ -541,7 +655,7 @@ Look& Window::look(ItemId id) {
     string_view note = ed_.outline().note(id);
     bool current = id == ed_.cursor(), header = id == ed_.zoom();
     float edge = left(), full = width() - edge;
-    float x = header ? kMargin : kMargin + std::min(ed_.depthOf(id) * kIndentWidth, full / 2) + kBullet;
+    float x = header ? kMargin : kMargin + std::min(ed_.depthOf(id) * kIndentWidth * scale_, full / 2) + kBullet * scale_;
     float w = full - x - kMargin;
     x += edge;
     uint64_t version = current ? version_ : 0;
@@ -606,17 +720,17 @@ void Window::drawRow(ItemId id, float y) {
     const Item& item = ed_.outline()[id];
     bool current = id == ed_.cursor() && !blocks_, done = item.flags & kComplete;
     if (!l.header) {
-        float cx = l.x - 11, cy = y + 11;
+        float cx = l.x - 11 * scale_, cy = y + middle_;
         if (item.first) {
             bool folded = item.flags & kCollapsed;
             if (folded) {
                 brush_->SetColor(D2D1::ColorF(0xD3D8DE));
-                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 7, 7), brush_.get());
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 7 * scale_, 7 * scale_), brush_.get());
             }
-            drawArrow(cx - 13, cy, folded);
+            drawArrow(cx - 13 * scale_, cy, folded);
         }
         brush_->SetColor(D2D1::ColorF(0x5B626B));
-        target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.8f, 2.8f), brush_.get());
+        target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.8f * scale_, 2.8f * scale_), brush_.get());
     }
     drawField(l.text.get(), l.x, y, current && !inNote_, D2D1::ColorF(done ? 0x9AA0A8 : 0x1F2328));
     if (l.note) drawField(l.note.get(), l.x, y + l.noteTop, current && inNote_, D2D1::ColorF(0x6B7280));
@@ -791,7 +905,7 @@ void Window::goTo(ItemId id) {
 
 void Window::updateScrollBar() {
     SCROLLINFO si{sizeof si, SIF_ALL | SIF_DISABLENOSCROLL, 0, int(ed_.rows().size()) - 1, 0, 0, 0};
-    si.nPage = UINT(std::max(1.f, (bottom() - top()) / 25));
+    si.nPage = UINT(std::max(1.f, (bottom() - top()) / (25 * scale_)));
     si.nMax += int(si.nPage) - 1;  // the last row can reach the top
     si.nPos = int(topRow_);
     SetScrollInfo(hwnd_, SB_VERT, &si, TRUE);
@@ -825,7 +939,7 @@ void Window::scrollToCaret() {
     topRow_ = std::min(topRow_, rows.size() - 1);
     size_t row = ed_.rowOf(blocks_ ? blockFocus_ : ed_.cursor());
     if (row >= rows.size()) return;
-    float h = 20, in = blocks_ ? 0 : caretInRow(&h), space = bottom() - top();
+    float h = line_, in = blocks_ ? 0 : caretInRow(&h), space = bottom() - top();
     float y = -topOffset_;
     if (row < topRow_ || row > topRow_ + 300) y = row < topRow_ ? -1 : space;
     else for (size_t i = topRow_; i < row && y < space; i++) y += look(rows[i]).height;
@@ -896,6 +1010,19 @@ void Window::type(std::wstring_view s) {
     dirty_ = true;
     version_++;
     goalX_ = -1;
+    changed();
+}
+
+void Window::changeCase(DWORD how) {
+    if (blocks_ || caret_ == anchor_) return;
+    commit();
+    size_t a = std::min(caret_, anchor_), n = std::max(caret_, anchor_) - a;
+    wstring to(n, 0);
+    if (!LCMapStringEx(LOCALE_NAME_USER_DEFAULT, how | LCMAP_LINGUISTIC_CASING, buf_.data() + a, int(n), to.data(), int(n), nullptr, nullptr, 0)) return;
+    buf_.replace(a, n, to);
+    dirty_ = true;
+    version_++;
+    commit();
     changed();
 }
 
@@ -1163,6 +1290,22 @@ void Window::command(int id) {
             writeSetting(L"Sidebar", REG_DWORD, DWORD(side_));
             changed(false);
             break;
+        case kDelete:
+            if (blocks_) blockKey(VK_DELETE);
+            else if (caret_ != anchor_) type({});
+            break;
+        case kDuplicate:
+            commit();
+            if (!ed_.duplicate(first, last)) break;
+            loadEnd(ed_.cursor());
+            changed();
+            break;
+        case kUpper: changeCase(LCMAP_UPPERCASE); break;
+        case kLower: changeCase(LCMAP_LOWERCASE); break;
+        case kFont: chooseFont(); break;
+        case kLarger: resizeText(1); break;
+        case kSmaller: resizeText(-1); break;
+        case kNormalSize: resizeText(0); break;
         case kKeys:
             MessageBoxW(hwnd_,
                         L"Enter\tNew item, splitting the text\n"
@@ -1174,8 +1317,11 @@ void Window::command(int id) {
                         L"Ctrl+] [\t\tZoom in, out (or Alt+\x2192 \x2190)\n"
                         L"Ctrl+Enter\tComplete\n"
                         L"Esc, Shift+\x2191 \x2193\tSelect whole items\n"
+                        L"Ctrl+D\t\tDuplicate\n"
                         L"Ctrl+Shift+C\tCopy as OPML\n"
+                        L"Ctrl+Shift+U, Ctrl+U\tUppercase, lowercase\n"
                         L"Ctrl+F, F3\tFind, find next\n"
+                        L"Ctrl+= \x2212 0\t\tLarger, smaller, normal text\n"
                         L"F9\t\tSidebar",
                         L"Keyboard shortcuts", MB_OK);
             break;
@@ -1214,6 +1360,7 @@ bool Window::key(WPARAM vk) {
     bool shift = down(VK_SHIFT), alt = down(VK_MENU), ctrl = down(VK_CONTROL) && !alt;  // Ctrl+Alt is AltGr
     if (down(VK_CONTROL) && alt) return false;
     if (alt) {
+        if (vk == 'M' && !shift) return command(kDuplicate), true;
         if (vk == VK_RIGHT && !shift) return command(kZoomIn), true;
         if (vk == VK_LEFT && !shift) return command(kZoomOut), true;
         if (vk == VK_UP && shift) return command(kFoldAll), true;
@@ -1233,6 +1380,12 @@ bool Window::key(WPARAM vk) {
             case 'V': return command(kPaste), true;
             case 'A': return command(kSelectAll), true;
             case 'F': return command(kFind), true;
+            case 'D': return command(kDuplicate), true;
+            case 'U': return command(shift ? kUpper : kLower), true;
+            case VK_OEM_PLUS: case VK_ADD: return command(kLarger), true;
+            case VK_OEM_MINUS: case VK_SUBTRACT: return command(kSmaller), true;
+            case '0': case VK_NUMPAD0: return command(kNormalSize), true;
+            case VK_INSERT: return command(kCopy), true;
             case VK_RETURN: return command(kDone), true;
             case VK_UP: return command(shift ? kUp : kFold), true;
             case VK_DOWN: return command(shift ? kDown : kUnfold), true;
@@ -1242,6 +1395,8 @@ bool Window::key(WPARAM vk) {
         if (c == ']') return command(kZoomIn), true;
         if (c == '[') return command(kZoomOut), true;
     }
+    if (vk == VK_INSERT && shift) return command(kPaste), true;
+    if (vk == VK_DELETE && shift && !ctrl) return command(kCut), true;
     if (vk == VK_F3) return command(shift ? kFindPrevious : kFindNext), true;
     if (vk == VK_F9) return command(kSidebar), true;
     if (vk == VK_F1) return command(kKeys), true;
@@ -1470,12 +1625,12 @@ void Window::mouseDown(float x, float y, bool twice) {
     bool below = hit.row >= ed_.rows().size();
     ItemId id = below ? ed_.rows().back() : ed_.rows()[hit.row];
     Look& l = look(id);
-    if (!below && !l.header && x < l.x - 2 && hit.y < 24) {
-        if (x > l.x - 19) {
+    if (!below && !l.header && x < l.x - 2 && hit.y < line_ + kRowGap) {
+        if (x > l.x - 19 * scale_) {
             load(id, false, 0);
             return command(kZoomIn);
         }
-        if (x > l.x - 34 && ed_.outline()[id].first) {
+        if (x > l.x - 34 * scale_ && ed_.outline()[id].first) {
             commit();
             ItemId at = ed_.cursor();
             ed_.setFolded(id, !(ed_.outline()[id].flags & kCollapsed));
@@ -1500,6 +1655,52 @@ void Window::mouseDown(float x, float y, bool twice) {
     goalX_ = -1;
     SetCapture(hwnd_);
     changed(false);
+}
+
+// Right click, or the menu key with `at` -1.
+void Window::contextMenu(LPARAM at) {
+    POINT p{GET_X_LPARAM(at), GET_Y_LPARAM(at)};
+    if (at == -1) {
+        float y = top() - topOffset_, h = 0, x = 0;
+        size_t row = ed_.rowOf(ed_.cursor());
+        for (size_t i = topRow_; i < row && y < bottom(); i++) y += look(ed_.rows()[i]).height;
+        y += caretInRow(&h, &x) + h;
+        if (row < topRow_ || y > bottom()) y = top();
+        p = {LONG(x * dpi_ / 96), LONG(y * dpi_ / 96)};
+        ClientToScreen(hwnd_, &p);
+    } else {
+        POINT in = p;
+        ScreenToClient(hwnd_, &in);
+        float x = in.x * 96 / dpi_, y = in.y * 96 / dpi_;
+        if (x < left() || y < top() || y >= bottom()) return;
+        SetFocus(hwnd_);
+        Hit hit = hitRow(y);
+        if (hit.row < ed_.rows().size()) {
+            // Inside the selection it stays; elsewhere the caret goes there first.
+            ItemId id = ed_.rows()[hit.row], first, last;
+            range(first, last);
+            Look& l = look(id);
+            bool note = l.note && hit.y >= l.noteTop, inside = false;
+            size_t to = hitText(note ? l.note.get() : l.text.get(), x - l.x, hit.y - (note ? l.noteTop : 0));
+            if (blocks_) {
+                for (ItemId up = id; up && !inside; up = ed_.outline()[up].parent)
+                    for (ItemId i = first; i && !inside; i = i == last ? 0 : ed_.outline()[i].next) inside = i == up;
+            } else {
+                inside = id == ed_.cursor() && note == inNote_ && to >= std::min(caret_, anchor_) && to <= std::max(caret_, anchor_);
+            }
+            if (!inside) {
+                load(id, note, to);
+                changed(false);
+            }
+        }
+    }
+    HMENU menu = CreatePopupMenu();
+    struct Entry { int id; const wchar_t* text; };
+    for (Entry e : {Entry{kUndo, L"&Undo"}, {kRedo, L"&Redo"}, {}, {kCut, L"Cu&t"}, {kCopy, L"&Copy"}, {kPaste, L"&Paste"}, {kDelete, L"&Delete"}, {},
+                    {kSelectAll, L"Select &all"}, {kDuplicate, L"Dupl&icate"}})
+        AppendMenuW(menu, e.id ? MF_STRING : MF_SEPARATOR, e.id, e.text);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd_, nullptr);
+    DestroyMenu(menu);
 }
 
 void Window::mouseMove(float x, float y) {
@@ -1696,8 +1897,8 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             }
             float space = bottom() - top();
             switch (LOWORD(wp)) {
-                case SB_LINEUP: scrollBy(-40); break;
-                case SB_LINEDOWN: scrollBy(40); break;
+                case SB_LINEUP: scrollBy(-40 * scale_); break;
+                case SB_LINEDOWN: scrollBy(40 * scale_); break;
                 case SB_PAGEUP: scrollBy(-space * 0.9f); break;
                 case SB_PAGEDOWN: scrollBy(space * 0.9f); break;
                 case SB_THUMBTRACK: case SB_THUMBPOSITION:
@@ -1710,6 +1911,13 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSEWHEEL: {
+            if (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) {
+                sizeWheel_ += GET_WHEEL_DELTA_WPARAM(wp) / 120.f;
+                int steps = int(sizeWheel_);
+                sizeWheel_ -= steps;
+                if (steps) resizeText(steps);
+                return 0;
+            }
             UINT lines = 3;
             SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
             if (lines > 20) lines = 20;
@@ -1723,7 +1931,7 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 sideWheel_ -= rows;
                 scrollSide(sideTop_ + rows);
             } else {
-                scrollBy(turned * 25);
+                scrollBy(turned * 25 * scale_);
             }
             return 0;
         }
@@ -1753,6 +1961,17 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32644)));  // left and right arrows
             return TRUE;
         }
+        case WM_CONTEXTMENU: {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            RECT r;
+            GetClientRect(hwnd_, &r);
+            ScreenToClient(hwnd_, &p);
+            if (HWND(wp) != hwnd_ || (lp != -1 && !PtInRect(&r, p))) break;
+            return contextMenu(lp), 0;
+        }
+        case WM_SYSCHAR:
+            if (wp == 'm' || wp == 'M') return 0;  // Alt+M was handled as a key
+            break;
         case WM_INITMENUPOPUP:
             if (!HIWORD(lp)) fillMenu(HMENU(wp));
             return 0;

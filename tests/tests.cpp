@@ -307,6 +307,11 @@ static void editingBasics() {
     CHECK_EQ(show(o), "\n");
     CHECK(e.undo() && rowsRight(e));
 
+    const string before = show(o);
+    CHECK(e.duplicate(b, b) && o[e.cursor()].prev == b && rowsRight(e));
+    CHECK(o.note(e.cursor()) == o.note(b) && o[o[e.cursor()].first].text() == o[o[b].first].text());
+    CHECK(e.undo() && show(o) == before && rowsRight(e));
+
     e.zoomTo(b);
     CHECK(e.rows()[0] == b && e.depthOf(c) == 0 && rowsRight(e));
     CHECK(!e.outdent(c, c) && !e.remove(b, b) && e.joinUp(b) == string::npos);
@@ -368,7 +373,7 @@ static void randomEditing() {
             e.setCursor(id);
             if (id != e.zoom())
                 while (o[last].next && next(2)) last = o[last].next;
-            switch (next(15)) {
+            switch (next(16)) {
                 case 0: e.setText(id, "t" + std::to_string(i)); break;
                 case 1: e.setNote(id, next(2) ? "n" : ""); break;
                 case 2: case 3: e.split(id, next(4)); break;
@@ -383,6 +388,7 @@ static void randomEditing() {
                 case 12: e.zoomTo(next(2) ? id : 0); break;
                 case 13: if (!next(4)) e.setAllFolded(next(2)); break;
                 case 14: if (!next(3)) e.paste(id, outlineFromPaste("p\n\tq\nr")); break;
+                case 15: if (!next(4)) e.duplicate(id, last); break;
             }
             if (!rowsRight(e)) {
                 CHECK(!"rows are wrong after a command");

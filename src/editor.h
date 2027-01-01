@@ -49,6 +49,7 @@ public:
     bool moveUp(ItemId first, ItemId last);
     bool moveDown(ItemId first, ItemId last);
     bool remove(ItemId first, ItemId last);
+    bool duplicate(ItemId first, ItemId last);  // right below, with everything under them
     void toggleComplete(ItemId first, ItemId last);
 
     void setFolded(ItemId id, bool folded);

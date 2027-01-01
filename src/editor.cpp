@@ -330,6 +330,36 @@ bool Editor::moveDown(ItemId first, ItemId last) {
     return true;
 }
 
+bool Editor::duplicate(ItemId first, ItemId last) {
+    if (isHeader(first)) return false;
+    std::unordered_map<ItemId, ItemId> copies;
+    std::vector<ItemId> tops;
+    uint32_t now = minutesNow();
+    for (ItemId top = first; top; top = top == last ? 0 : o_[top].next) {
+        for (ItemId id = top; id; id = o_.following(id, top)) {
+            ItemId copy = o_.create();
+            o_.restoreText(copy, o_[id].text());  // both point at the same stored text
+            if (o_[id].extra) {
+                o_.restoreNote(copy, o_.note(id));
+                o_.setAttrs(copy, o_.attrs(id));
+            }
+            o_[copy].flags = o_[id].flags;
+            o_[copy].created = now;
+            if (id == top) tops.push_back(copy);
+            else o_.link(copy, copies[o_[id].parent], o_[copies[o_[id].parent]].last);
+            if (o_[id].first) copies[id] = copy;
+        }
+    }
+    ItemId parent = o_[first].parent, prev = last;
+    begin();
+    for (ItemId id : tops) {
+        place(id, parent, prev);
+        prev = id;
+    }
+    end(tops.front());
+    return true;
+}
+
 bool Editor::remove(ItemId first, ItemId last) {
     if (isHeader(first)) return false;
     size_t row = rowOf(first);

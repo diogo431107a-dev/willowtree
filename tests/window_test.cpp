@@ -397,6 +397,65 @@ static void settings() {
     fs::remove(other);
 }
 
+static void fonts() {
+    write(file, "<outline text=\"Art. 1\" _note=\"note\"><outline text=\"\u00e7\u00e3o\"/></outline><outline text=\"Art. 2\" collapsed=\"true\"><outline text=\"x\"/></outline>");
+    start(file);
+    key(VK_DOWN), key(VK_DOWN);
+    key('A', Ctrl), key('U', Ctrl | Shift);
+    expect("uppercase", saved(), "Art. 1|note\n-\u00c7\u00c3O\nArt. 2 [folded]\n-x\n");
+    key('U', Ctrl);
+    key(VK_HOME, Ctrl), key('D', Ctrl);
+    expect("duplicate", saved(), "Art. 1|note\n-\u00e7\u00e3o\nArt. 1|note\n-\u00e7\u00e3o\nArt. 2 [folded]\n-x\n");
+    key('Z', Ctrl);
+    key('M', Alt), key('Z', Ctrl);
+    expect("undo duplicate", saved(), "Art. 1|note\n-\u00e7\u00e3o\nArt. 2 [folded]\n-x\n");
+    for (int i = 0; i < 6; i++) key(VK_OEM_PLUS, Ctrl);
+    picture("larger");
+    key('0', Ctrl);
+    click(256 + 22, 11);
+    expect("normal size again", saved(), "Art. 1|note [folded]\n-\u00e7\u00e3o\nArt. 2 [folded]\n-x\n");
+    click(256 + 22, 11);
+
+    PostMessageW(window, WM_COMMAND, 135, 0);  // Font...
+    HWND dialog = nullptr;
+    for (int i = 0; i < 100 && !dialog; i++) {
+        Sleep(50);
+        dialog = FindWindowW(L"#32770", nullptr);
+        DWORD pid = 0;
+        if (dialog) GetWindowThreadProcessId(dialog, &pid);
+        if (pid != app.dwProcessId) dialog = nullptr;
+    }
+    checks++;
+    if (!dialog) return failures++, std::puts("FAILED no Font dialog"), stop();
+    Sleep(300);
+    picture("font-dialog");
+    SendDlgItemMessageW(dialog, 0x470, WM_SETTEXT, 0, LPARAM(L"Georgia"));
+    SendDlgItemMessageW(dialog, 0x472, WM_SETTEXT, 0, LPARAM(L"18"));
+    SendMessageW(dialog, WM_COMMAND, IDOK, 0);
+    settle();
+    picture("georgia");
+    stop();
+    auto kept = [] {
+        wchar_t key[200], name[100]{};
+        GetEnvironmentVariableW(L"WILLOWTREE_KEY", key, 200);
+        DWORD size = 0, n = sizeof name, m = sizeof size;
+        RegGetValueW(HKEY_CURRENT_USER, key, L"Font", RRF_RT_REG_SZ, nullptr, name, &n);
+        RegGetValueW(HKEY_CURRENT_USER, key, L"FontSize", RRF_RT_REG_DWORD, nullptr, &size, &m);
+        string s;
+        for (wchar_t* p = name; *p; p++) s += char(*p);
+        return s + " " + std::to_string(size);
+    };
+    expect("font is kept", kept(), "Georgia 1800");
+
+    wchar_t key[200];
+    GetEnvironmentVariableW(L"WILLOWTREE_KEY", key, 200);
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Font", REG_SZ, L"Segoe UI Light", 30);
+    start(file);
+    picture("light");
+    stop();
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Font");
+}
+
 // Plays the part of "Open with" in the registry, so only on GitHub's machines.
 static void fileIcon() {
     if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return;
@@ -514,6 +573,7 @@ int wmain(int argc, wchar_t** argv) {
     editing();
     sidebar();
     importing();
+    fonts();
     settings();
     fileIcon();
     large();

@@ -1087,7 +1087,7 @@ void Window::mouseDown(float x, float y, bool twice) {
                 }
                 list += wide(n.what) + L"  (" + std::to_wstring(n.count) + (n.line ? L", first at line " + std::to_wstring(n.line) : L"") + L")\n";
             }
-            MessageBoxW(hwnd_, list.c_str(), L"Not recognised while reading", MB_OK);
+            MessageBoxW(hwnd_, list.c_str(), L"Unfamiliar or repaired while reading", MB_OK);
             return;
         }
         bar_.clear();
@@ -1184,7 +1184,7 @@ void Window::openFile(const std::filesystem::path& path) {
     bar_.clear();
     if (!notices_.empty())
         bar_ = std::to_wstring(count) + L" items read. " + std::to_wstring(notices_.size()) +
-               (notices_.size() == 1 ? L" thing was" : L" things were") + L" not recognised or repaired. Click here to see them.";
+               (notices_.size() == 1 ? L" thing was" : L" things were") + L" unfamiliar or had to be repaired. Click here for details.";
     topRow_ = 0, topOffset_ = 0;
     loadEnd(ed_.cursor());
     changed();

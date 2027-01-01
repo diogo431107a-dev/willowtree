@@ -5,6 +5,9 @@ A small, fast, offline outliner for Windows. Load an outline into memory, change
 One program file, nothing to install, and no other files left on the computer. It opens a
 million items in well under a second and uses no processor time while you think.
 
+[Download the latest version](https://github.com/diogo431107a-dev/willowtree/releases/latest). What changed in each
+one is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Keys
 
 They are the ones Yggdrasil uses.
@@ -103,6 +106,9 @@ In PowerShell, with Visual Studio or its Build Tools installed:
 for about a minute, so keep your hands off the keyboard meanwhile.
 
 Nothing else is needed; there are no libraries to install.
+
+To release a version: set its number in `src/version.h`, describe it in `CHANGELOG.md`, and push
+a tag such as `v0.1.0`. GitHub then builds it, tests it and publishes the zip.
 
 ## License
 

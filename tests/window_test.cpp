@@ -429,7 +429,8 @@ static void fonts() {
     if (!dialog) return failures++, std::puts("FAILED no Font dialog"), stop();
     Sleep(300);
     picture("font-dialog");
-    SendDlgItemMessageW(dialog, 0x470, WM_SETTEXT, 0, LPARAM(L"Georgia"));
+    SendDlgItemMessageW(dialog, 0x470, CB_SELECTSTRING, WPARAM(-1), LPARAM(L"Georgia"));
+    SendMessageW(dialog, WM_COMMAND, MAKEWPARAM(0x470, CBN_SELCHANGE), LPARAM(GetDlgItem(dialog, 0x470)));
     SendDlgItemMessageW(dialog, 0x472, WM_SETTEXT, 0, LPARAM(L"18"));
     SendMessageW(dialog, WM_COMMAND, IDOK, 0);
     settle();

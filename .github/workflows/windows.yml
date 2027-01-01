@@ -36,3 +36,28 @@ jobs:
           Get-ChildItem out/*.png | ForEach-Object {
             "PICTURE $($_.Name) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
           }
+
+  # Only for a tag such as v0.1.0, and only if the build and its tests passed.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: willow
+          path: out
+      - name: Publish the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qF "L\"$version\"" src/version.h || { echo "src/version.h does not say $version"; exit 1; }
+          awk -v v="$version" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has nothing about $version"; exit 1; }
+          zip="WillowTree-$version-windows-x64.zip"
+          zip -j "$zip" out/willow.exe LICENSE.txt release/README.txt
+          gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag --title "Willow Tree $version" --notes-file notes.md

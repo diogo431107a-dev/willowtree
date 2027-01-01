@@ -24,6 +24,7 @@
 #include <unordered_set>
 
 #include "editor.h"
+#include "markdown.h"
 #include "version.h"
 #include "willow_file.h"
 
@@ -85,7 +86,7 @@ enum Command {
     kNew = 100, kOpen, kSave, kSaveAs, kExport, kExit,
     kUndo, kRedo, kCut, kCopy, kCopyOpml, kPaste, kSelectAll, kFind, kFindNext, kFindPrevious,
     kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar, kKeys, kAbout,
-    kDelete, kDuplicate, kUpper, kLower, kFont, kLarger, kSmaller, kNormalSize,
+    kDelete, kDuplicate, kUpper, kLower, kFont, kLarger, kSmaller, kNormalSize, kMarkdown, kBold, kItalic, kLink,
     kRecent = 1000, kRecentEnd = 1010,  // the last is their separator
 };
 
@@ -157,6 +158,8 @@ struct Look {
     bool header = false;
     Com<IDWriteTextLayout> text, note;
     float noteTop = 0, height = 0;
+    std::vector<Span> textSpans, noteSpans;
+    bool inked = false;  // the colours are put in when it is first drawn
 };
 
 class Window {
@@ -173,7 +176,7 @@ private:
     Com<IDWriteFactory> dwrite_;
     Com<IDWriteTextFormat> textFormat_, noteFormat_, headFormat_, barFormat_, sideFormat_;
     Com<ID2D1HwndRenderTarget> target_;
-    Com<ID2D1SolidColorBrush> brush_;
+    Com<ID2D1SolidColorBrush> brush_, inks_[11];  // a colour for each Style; empty for those without
     std::unordered_map<ItemId, Look> looks_;
 
     Editor ed_;
@@ -186,6 +189,7 @@ private:
     bool inNote_ = false, dirty_ = false;
     size_t caret_ = 0, anchor_ = 0;
     uint64_t version_ = 1;
+    bool markdown_ = true;  // show Markdown in colours
 
     // The font of the outline. The sidebar and the bars keep theirs, like menus.
     wstring fontName_ = L"Segoe UI";
@@ -242,6 +246,9 @@ private:
     void chooseFont();
     void resizeText(int step);
     void changeCase(DWORD how);
+    void toggleMark(const wchar_t* mark);
+    void makeLink();
+    std::vector<Span> applyStyles(IDWriteTextLayout* l, const wstring& text, bool note);
     void contextMenu(LPARAM at);
     bool createTarget();
     Com<IDWriteTextLayout> layout(std::wstring_view s, IDWriteTextFormat* format, float w);
@@ -356,13 +363,14 @@ void Window::createMenu() {
                          {kSaveAs, L"Save &as...\tCtrl+Shift+S"}, {kExport, L"&Export OPML...\tCtrl+E"}, {}, {kExit, L"E&xit"}}));
     add(L"&Edit", popup({{kUndo, L"&Undo\tCtrl+Z"}, {kRedo, L"&Redo\tCtrl+Y"}, {}, {kCut, L"Cu&t\tCtrl+X"}, {kCopy, L"&Copy\tCtrl+C"},
                          {kCopyOpml, L"Copy as &OPML\tCtrl+Shift+C"}, {kPaste, L"&Paste\tCtrl+V"}, {kSelectAll, L"Select &all\tCtrl+A"}, {},
+                         {kBold, L"&Bold\tCtrl+B"}, {kItalic, L"&Italic\tCtrl+I"}, {kLink, L"Lin&k\tCtrl+K"}, {},
                          {kUpper, L"Uppe&rcase\tCtrl+Shift+U"}, {kLower, L"&Lowercase\tCtrl+U"}, {},
                          {kFind, L"&Find...\tCtrl+F"}, {kFindNext, L"Find &next\tF3"}, {kFindPrevious, L"Find pre&vious\tShift+F3"}}));
     add(L"&Item", popup({{kDone, L"&Complete\tCtrl+Enter"}, {kNote, L"&Note\tShift+Enter"}, {kDuplicate, L"&Duplicate\tCtrl+D"}, {}, {kIndent, L"&Indent\tTab"}, {kOutdent, L"&Outdent\tShift+Tab"},
                          {kUp, L"Move &up\tCtrl+Shift+Up"}, {kDown, L"Move &down\tCtrl+Shift+Down"}, {}, {kFold, L"&Fold\tCtrl+Up"}, {kUnfold, L"Unfo&ld\tCtrl+Down"},
                          {kFoldAll, L"Fold all\tAlt+Shift+Up"}, {kUnfoldAll, L"Unfold all\tAlt+Shift+Down"}, {}, {kZoomIn, L"&Zoom in\tCtrl+]"}, {kZoomOut, L"Zoom ou&t\tCtrl+["}}));
     add(L"&View", popup({{kSidebar, L"&Sidebar\tF9"}, {}, {kFont, L"&Font..."}, {kLarger, L"&Larger text\tCtrl+="}, {kSmaller, L"S&maller text\tCtrl+-"},
-                         {kNormalSize, L"&Normal text size\tCtrl+0"}}));
+                         {kNormalSize, L"&Normal text size\tCtrl+0"}, {}, {kMarkdown, L"Markdown &colours"}}));
     add(L"&Help", popup({{kKeys, L"&Keyboard shortcuts\tF1"}, {kAbout, L"&About\tF12"}}));
     SetMenu(hwnd_, bar);
 }
@@ -479,6 +487,11 @@ bool Window::createTarget() {
     props.dpiX = props.dpiY = dpi_;
     HRESULT hr = d2d_->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(r.right, r.bottom)), target_.put());
     if (FAILED(hr)) return false;
+    // Papyre's colours, in the order of Style. 0: that of the text around it.
+    static constexpr UINT32 colours[] = {0, 0xA8400F, 0, 0, 0, 0x767676, 0x0B62A8, 0x4F7A4F, 0x767676, 0x7B3FA0, 0x7B3FA0};
+    static_assert(std::size(colours) == std::size(decltype(inks_){}));
+    for (size_t i = 0; i < std::size(colours); i++)
+        if (colours[i]) target_->CreateSolidColorBrush(D2D1::ColorF(colours[i]), inks_[i].put());
     return SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0), brush_.put()));
 }
 
@@ -493,11 +506,13 @@ void Window::fillMenu(HMENU menu) {
     can(kDelete, chosen);
     can(kUpper, !blocks_ && chosen);
     can(kLower, !blocks_ && chosen);
+    for (UINT id : {kBold, kItalic, kLink}) can(id, !blocks_);
     can(kDuplicate, ed_.cursor() != ed_.zoom());
     can(kPaste, IsClipboardFormatAvailable(CF_UNICODETEXT));
     can(kZoomIn, ed_.zoom() != ed_.cursor());
     can(kZoomOut, ed_.zoom() != 0);
     CheckMenuItem(menu, kSidebar, side_ ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(menu, kMarkdown, markdown_ ? MF_CHECKED : MF_UNCHECKED);
 
     if (GetMenuState(menu, kExit, MF_BYCOMMAND) == UINT(-1)) return;
     for (UINT id = kRecent; id <= kRecentEnd; id++) DeleteMenu(menu, id, MF_BYCOMMAND);
@@ -622,6 +637,7 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
     dpi_ = float(GetDeviceCaps(screen, LOGPIXELSX));
     ReleaseDC(nullptr, screen);
     if (readSetting(L"Sidebar", RRF_RT_REG_DWORD, value)) side_ = value != 0;
+    if (readSetting(L"Markdown", RRF_RT_REG_DWORD, value)) markdown_ = value != 0;
     if (readSetting(L"SidebarWidth", RRF_RT_REG_DWORD, value) && value >= 120 && value <= 2000) sideWidth_ = float(value);
     createWindow(instance);
     if (!hwnd_) return 1;
@@ -650,6 +666,21 @@ Com<IDWriteTextLayout> Window::layout(std::wstring_view s, IDWriteTextFormat* fo
     return l;
 }
 
+// Bold, italics and the like, which can change the size of the text. Colours have to wait for
+// something to draw on.
+std::vector<Span> Window::applyStyles(IDWriteTextLayout* l, const wstring& text, bool note) {
+    if (!markdown_) return {};
+    auto spans = markdownSpans(narrow(text), note);
+    for (auto& s : spans) {
+        DWRITE_TEXT_RANGE range{s.at, s.length};
+        if (s.style == Style::Heading || s.style == Style::Strong || s.style == Style::StrongEmphasis) l->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+        if (s.style == Style::Emphasis || s.style == Style::StrongEmphasis) l->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range);
+        if (s.style == Style::Struck) l->SetStrikethrough(TRUE, range);
+        if (s.style == Style::Code || s.style == Style::Block) l->SetFontFamilyName(L"Consolas", range);
+    }
+    return spans;
+}
+
 Look& Window::look(ItemId id) {
     const Item& item = ed_.outline()[id];
     string_view note = ed_.outline().note(id);
@@ -669,13 +700,17 @@ Look& Window::look(ItemId id) {
 
     wstring text = current && !inNote_ ? buf_ : wide(item.text());
     l.text = layout(text, header ? headFormat_.get() : textFormat_.get(), w);
+    l.inked = false;
+    l.textSpans = applyStyles(l.text.get(), text, false);
     if (item.flags & kComplete) l.text->SetStrikethrough(TRUE, {0, UINT32(text.size())});
     DWRITE_TEXT_METRICS m{};
     l.text->GetMetrics(&m);
     l.noteTop = l.height = m.height;
     l.note.reset();
     if (!note.empty() || (current && inNote_)) {
-        l.note = layout(current && inNote_ ? buf_ : wide(note), noteFormat_.get(), w);
+        text = current && inNote_ ? buf_ : wide(note);
+        l.note = layout(text, noteFormat_.get(), w);
+        l.noteSpans = applyStyles(l.note.get(), text, true);
         l.note->GetMetrics(&m);
         l.height += m.height + 2;
     }
@@ -731,6 +766,15 @@ void Window::drawRow(ItemId id, float y) {
         }
         brush_->SetColor(D2D1::ColorF(0x5B626B));
         target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.8f * scale_, 2.8f * scale_), brush_.get());
+    }
+    if (!l.inked) {
+        l.inked = true;
+        auto ink = [&](IDWriteTextLayout* text, const std::vector<Span>& spans) {
+            for (auto& s : spans)
+                if (auto& colour = inks_[size_t(s.style)]) text->SetDrawingEffect(colour.get(), {s.at, s.length});
+        };
+        if (!done) ink(l.text.get(), l.textSpans);  // what is done stays grey
+        if (l.note) ink(l.note.get(), l.noteSpans);
     }
     drawField(l.text.get(), l.x, y, current && !inNote_, D2D1::ColorF(done ? 0x9AA0A8 : 0x1F2328));
     if (l.note) drawField(l.note.get(), l.x, y + l.noteTop, current && inNote_, D2D1::ColorF(0x6B7280));
@@ -797,6 +841,7 @@ void Window::paint() {
         }
         if (target_->EndDraw() == HRESULT(D2DERR_RECREATE_TARGET)) {
             brush_.reset();
+            looks_.clear();  // they hold brushes of the old target
             target_.reset();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
@@ -1020,6 +1065,48 @@ void Window::changeCase(DWORD how) {
     wstring to(n, 0);
     if (!LCMapStringEx(LOCALE_NAME_USER_DEFAULT, how | LCMAP_LINGUISTIC_CASING, buf_.data() + a, int(n), to.data(), int(n), nullptr, nullptr, 0)) return;
     buf_.replace(a, n, to);
+    dirty_ = true;
+    version_++;
+    commit();
+    changed();
+}
+
+// Puts the mark around the selection, or takes it off. With nothing selected, the caret ends up inside.
+void Window::toggleMark(const wchar_t* mark) {
+    if (blocks_) return;
+    commit();
+    size_t a = std::min(caret_, anchor_), b = std::max(caret_, anchor_), n = wcslen(mark);
+    if (a >= n && !buf_.compare(a - n, n, mark) && !buf_.compare(b, n, mark)) {
+        buf_.erase(b, n).erase(a - n, n);
+        a -= n, b -= n;
+    } else if (b - a >= 2 * n && !buf_.compare(a, n, mark) && !buf_.compare(b - n, n, mark)) {
+        buf_.erase(b - n, n).erase(a, n);
+        b -= 2 * n;
+    } else {
+        buf_.insert(b, mark).insert(a, mark);
+        a += n, b += n;
+    }
+    anchor_ = a, caret_ = b;
+    goalX_ = -1;
+    dirty_ = true;
+    version_++;
+    commit();
+    changed();
+}
+
+// [text](address), leaving selected what is still to be filled in.
+void Window::makeLink() {
+    if (blocks_) return;
+    commit();
+    size_t a = std::min(caret_, anchor_), n = std::max(caret_, anchor_) - a;
+    wstring chosen = buf_.substr(a, n);
+    bool address = (chosen.starts_with(L"http://") || chosen.starts_with(L"https://") || chosen.starts_with(L"mailto:")) &&
+                   std::none_of(chosen.begin(), chosen.end(), [](wchar_t c) { return std::iswspace(c); });
+    bool text = n && !address;
+    buf_.replace(a, n, text ? L"[" + chosen + L"](https://)" : L"[](" + chosen + L")");
+    anchor_ = text ? a + n + 3 : a + 1;
+    caret_ = text ? anchor_ + 8 : anchor_;
+    goalX_ = -1;
     dirty_ = true;
     version_++;
     commit();
@@ -1302,6 +1389,16 @@ void Window::command(int id) {
             break;
         case kUpper: changeCase(LCMAP_UPPERCASE); break;
         case kLower: changeCase(LCMAP_LOWERCASE); break;
+        case kBold: toggleMark(L"**"); break;
+        case kItalic: toggleMark(L"__"); break;
+        case kLink: makeLink(); break;
+        case kMarkdown:
+            markdown_ = !markdown_;
+            writeSetting(L"Markdown", REG_DWORD, DWORD(markdown_));
+            looks_.clear();
+            scrollBy(0);
+            changed(false);
+            break;
         case kFont: chooseFont(); break;
         case kLarger: resizeText(1); break;
         case kSmaller: resizeText(-1); break;
@@ -1319,6 +1416,7 @@ void Window::command(int id) {
                         L"Esc, Shift+\x2191 \x2193\tSelect whole items\n"
                         L"Ctrl+D\t\tDuplicate\n"
                         L"Ctrl+Shift+C\tCopy as OPML\n"
+                        L"Ctrl+B, I, K\tBold, italic, link\n"
                         L"Ctrl+Shift+U, Ctrl+U\tUppercase, lowercase\n"
                         L"Ctrl+F, F3\tFind, find next\n"
                         L"Ctrl+= \x2212 0\t\tLarger, smaller, normal text\n"
@@ -1381,6 +1479,9 @@ bool Window::key(WPARAM vk) {
             case 'A': return command(kSelectAll), true;
             case 'F': return command(kFind), true;
             case 'D': return command(kDuplicate), true;
+            case 'B': return command(kBold), true;
+            case 'I': return command(kItalic), true;
+            case 'K': return command(kLink), true;
             case 'U': return command(shift ? kUpper : kLower), true;
             case VK_OEM_PLUS: case VK_ADD: return command(kLarger), true;
             case VK_OEM_MINUS: case VK_SUBTRACT: return command(kSmaller), true;
@@ -1816,7 +1917,7 @@ bool Window::askPath(bool saving, const wchar_t* filter, const wchar_t* extensio
 void Window::openDialog() {
     if (!mayDiscard()) return;
     std::filesystem::path path;
-    if (askPath(false, L"Outlines\0*.willow;*.opml;*.xml\0All files\0*.*\0", nullptr, path)) openFile(path);
+    if (askPath(false, L"Outlines and Markdown\0*.willow;*.opml;*.xml;*.md;*.markdown;*.mdown;*.mkd\0All files\0*.*\0", nullptr, path)) openFile(path);
 }
 
 bool Window::save(bool askName) {

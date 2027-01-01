@@ -16,7 +16,7 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
 
 New-Item -ItemType Directory build -Force | Out-Null
 $flags = '/nologo /std:c++20 /O2 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /MT /MP /Fobuild\' -split ' '
-$core = 'outline', 'reader', 'writer', 'disk', 'editor' | ForEach-Object { "src\$_.cpp" }
+$core = 'outline', 'reader', 'writer', 'disk', 'editor', 'markdown' | ForEach-Object { "src\$_.cpp" }
 $libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib advapi32.lib comdlg32.lib d2d1.lib dwrite.lib' -split ' '
 
 function Invoke-Checked([string]$program, [string[]]$arguments) {

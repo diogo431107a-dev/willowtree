@@ -9,6 +9,8 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +20,13 @@
 #include <unordered_set>
 
 #include "editor.h"
+#include "version.h"
 #include "willow_file.h"
+
+#ifdef _MSC_VER
+// The current look of Windows for the scroll bar, the find box and the messages.
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
 
 using namespace willow;
 using std::string;
@@ -72,12 +80,67 @@ bool down(int key) { return GetKeyState(key) < 0; }
 enum Command {
     kNew = 100, kOpen, kSave, kSaveAs, kExport, kExit,
     kUndo, kRedo, kCut, kCopy, kCopyOpml, kPaste, kSelectAll, kFind, kFindNext, kFindPrevious,
-    kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar,
+    kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar, kKeys, kAbout,
+    kRecent = 1000, kRecentEnd = 1010,  // the last is their separator
 };
 
 constexpr float kMargin = 16, kIndentWidth = 24, kBullet = 30, kRowGap = 5, kBar = 30;
-constexpr float kSideWidth = 256, kSideRow = 28, kSideTop = 8;
+constexpr float kSideRow = 28, kSideTop = 8;
 const wchar_t kClass[] = L"WillowTree";
+
+// ---- Settings, in one registry key --------------------------------------------
+// Read once at the start, written when something changes or on closing.
+
+struct Place {
+    RECT rc;  // the window when it is not maximized, in screen coordinates
+    DWORD maximized;
+};
+
+const wchar_t* settingsKey() {
+    static const wstring key = [] {
+        wchar_t other[200];  // the window test uses a key of its own
+        DWORD n = GetEnvironmentVariableW(L"WILLOWTREE_KEY", other, 200);
+        return wstring(n && n < 200 ? other : L"Software\\Willow Tree");
+    }();
+    return key.c_str();
+}
+
+template <class T>
+bool readSetting(const wchar_t* name, DWORD type, T& value) {
+    T got;
+    DWORD n = sizeof got;
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey(), name, type, nullptr, &got, &n) != ERROR_SUCCESS || n != sizeof got) return false;
+    value = got;
+    return true;
+}
+
+template <class T>
+void writeSetting(const wchar_t* name, DWORD type, const T& value) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey(), name, type, &value, sizeof value);
+}
+
+std::vector<wstring> readRecent() {
+    std::vector<wstring> list;
+    DWORD bytes = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey(), L"Recent", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS) return list;
+    std::vector<wchar_t> all(bytes / 2 + 2);
+    bytes = DWORD(all.size() * 2);
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey(), L"Recent", RRF_RT_REG_MULTI_SZ, nullptr, all.data(), &bytes) != ERROR_SUCCESS) return list;
+    for (const wchar_t* p = all.data(); *p && list.size() < 10; p += list.back().size() + 1) list.push_back(p);
+    return list;
+}
+
+// Puts a file at the top of the list, or takes it off.
+void changeRecent(const wstring& path, bool add) {
+    std::vector<wstring> list = readRecent();
+    std::erase_if(list, [&](const wstring& p) { return CompareStringOrdinal(p.c_str(), -1, path.c_str(), -1, TRUE) == CSTR_EQUAL; });
+    if (add) list.insert(list.begin(), path);
+    if (list.size() > 10) list.resize(10);
+    wstring all;
+    for (auto& p : list) all += p + L'\0';
+    all += L'\0';
+    RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey(), L"Recent", REG_MULTI_SZ, all.data(), DWORD(all.size() * 2));
+}
 
 // One row, laid out for drawing.
 struct Look {
@@ -129,9 +192,15 @@ private:
     float sideWheel_ = 0;
     wstring shownTitle_;
 
+    Place place_{};  // as read at the start
+    bool hadPlace_ = false;
+    RECT opened_{};  // where this window appeared
+
     // The sidebar: a second view of the tree with folds of its own. Row 0 is Home.
     struct SideRow { ItemId id; int depth; };
     bool side_ = true, sideStale_ = true;
+    float sideWidth_ = 256;
+    bool sideDrag_ = false;
     HWND sideBar_ = nullptr;
     std::vector<SideRow> sideRows_;
     std::unordered_set<ItemId> sideOpen_;
@@ -142,12 +211,18 @@ private:
     // Geometry, in units of 1/96 inch.
     float width() const { RECT r; GetClientRect(hwnd_, &r); return r.right * 96 / dpi_; }
     float fullHeight() const { RECT r; GetClientRect(hwnd_, &r); return r.bottom * 96 / dpi_; }
-    float left() const { return side_ ? std::min(kSideWidth, std::floor(width() / 3)) : 0; }
+    bool overEdge(float x, float y) const { return side_ && std::abs(x - left() - 1) < 4 && y < bottom(); }
+    float left() const { return side_ ? std::min(sideWidth_, std::floor(width() / 2)) : 0; }
     float top() const { return (ed_.zoom() ? 26.f : 0.f) + (findOpen() ? 34.f : 0.f); }
     float bottom() const { return fullHeight() - (bar_.empty() ? 0 : kBar); }
     bool findOpen() const { return findBox_ && IsWindowVisible(findBox_); }
 
+    void createWindow(HINSTANCE instance);
+    void savePlace();
     void createMenu();
+    void fillMenu(HMENU menu);
+    void openRecent(size_t index);
+    void newWindow(const wstring& file);
     void createFonts();
     bool createTarget();
     Com<IDWriteTextLayout> layout(std::wstring_view s, IDWriteTextFormat* format, float w);
@@ -209,7 +284,7 @@ private:
 
     bool modified() const { return dirty_ || ed_.modified(); }
     bool mayDiscard();
-    void openFile(const std::filesystem::path& path);
+    bool openFile(std::filesystem::path path);
     void openDialog();
     bool save(bool askName);
     void exportOpml();
@@ -219,6 +294,33 @@ private:
 
 Window* g = nullptr;
 WNDPROC editProc = nullptr;
+
+// Gives .willow files their icon once Windows opens them with this program. Which program
+// opens them is the user's choice ("Open with"); this only adds the icon to that record.
+void markFileIcon() {
+    std::vector<wchar_t> exe(32768);
+    GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
+    wstring icon = wstring(exe.data()) + L",-2";
+    bool changed = false;
+    for (const wchar_t* record : {L"Applications\\willow.exe", L"willow_auto_file"}) {
+        wstring key = wstring(L"Software\\Classes\\") + record;
+        auto read = [&](const wchar_t* under) {
+            wchar_t value[2048];
+            DWORD n = sizeof value;
+            return RegGetValueW(HKEY_CURRENT_USER, (key + under).c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value, &n) == ERROR_SUCCESS ? wstring(value) : wstring();
+        };
+        wstring opens = read(L"\\shell\\open\\command"), now = read(L"\\DefaultIcon");
+        if (opens.empty()) continue;
+        bool ours = StrStrIW(now.c_str(), L"\\willow.exe,") != nullptr;
+        if (!StrStrIW(opens.c_str(), L"\\willow.exe")) {  // another program took over
+            if (ours) RegDeleteTreeW(HKEY_CURRENT_USER, (key + L"\\DefaultIcon").c_str()), changed = true;
+            continue;
+        }
+        if (!now.empty() && !(ours && GetFileAttributesW(now.substr(0, now.rfind(L',')).c_str()) == INVALID_FILE_ATTRIBUTES)) continue;
+        changed |= RegSetKeyValueW(HKEY_CURRENT_USER, (key + L"\\DefaultIcon").c_str(), nullptr, REG_SZ, icon.c_str(), DWORD((icon.size() + 1) * 2)) == ERROR_SUCCESS;
+    }
+    if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+}
 
 // ---- Setting up -------------------------------------------------------------
 
@@ -240,7 +342,7 @@ void Window::createMenu() {
                          {kUp, L"Move &up\tCtrl+Shift+Up"}, {kDown, L"Move &down\tCtrl+Shift+Down"}, {}, {kFold, L"&Fold\tCtrl+Up"}, {kUnfold, L"Unfo&ld\tCtrl+Down"},
                          {kFoldAll, L"Fold all\tAlt+Shift+Up"}, {kUnfoldAll, L"Unfold all\tAlt+Shift+Down"}, {}, {kZoomIn, L"&Zoom in\tCtrl+]"}, {kZoomOut, L"Zoom ou&t\tCtrl+["}}));
     add(L"&View", popup({{kSidebar, L"&Sidebar\tF9"}}));
-    CheckMenuItem(bar, kSidebar, MF_CHECKED);
+    add(L"&Help", popup({{kKeys, L"&Keyboard shortcuts\tF1"}, {kAbout, L"&About\tF12"}}));
     SetMenu(hwnd_, bar);
 }
 
@@ -272,17 +374,124 @@ bool Window::createTarget() {
     return SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0), brush_.put()));
 }
 
+// Runs as a menu opens, so nothing has to be kept up to date while typing.
+void Window::fillMenu(HMENU menu) {
+    auto can = [&](UINT id, bool yes) { EnableMenuItem(menu, id, yes ? MF_ENABLED : MF_GRAYED); };
+    bool chosen = blocks_ || caret_ != anchor_;
+    can(kUndo, dirty_ || ed_.canUndo());
+    can(kRedo, !dirty_ && ed_.canRedo());
+    can(kCut, chosen);
+    can(kCopy, chosen);
+    can(kPaste, IsClipboardFormatAvailable(CF_UNICODETEXT));
+    can(kZoomIn, ed_.zoom() != ed_.cursor());
+    can(kZoomOut, ed_.zoom() != 0);
+    CheckMenuItem(menu, kSidebar, side_ ? MF_CHECKED : MF_UNCHECKED);
+
+    if (GetMenuState(menu, kExit, MF_BYCOMMAND) == UINT(-1)) return;
+    for (UINT id = kRecent; id <= kRecentEnd; id++) DeleteMenu(menu, id, MF_BYCOMMAND);
+    UINT id = kRecent;
+    for (auto& path : readRecent()) {
+        wchar_t part[61];
+        wstring text = PathCompactPathExW(part, path.c_str(), 60, 0) ? part : path, shown;
+        for (wchar_t c : text) shown += c == L'&' ? L"&&" : wstring(1, c);
+        UINT n = id - kRecent + 1;
+        shown = (n < 10 ? L"&" + std::to_wstring(n) : L"1&0") + L"  " + shown;
+        InsertMenuW(menu, kExit, MF_BYCOMMAND | MF_STRING, id++, shown.c_str());
+    }
+    if (id > kRecent) InsertMenuW(menu, kExit, MF_BYCOMMAND | MF_SEPARATOR, kRecentEnd, nullptr);
+}
+
+// Opens where the last window was, shifted if another window is exactly there.
+void Window::createWindow(HINSTANCE instance) {
+    hadPlace_ = readSetting(L"Window", RRF_RT_REG_BINARY, place_);
+    RECT r = place_.rc;
+    LONG w = r.right - r.left, h = r.bottom - r.top;
+    if (w < 100 || h < 50 || w > 32767 || h > 32767) hadPlace_ = false;
+
+    if (hadPlace_) {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi);
+        const RECT& area = mi.rcWork;
+        RECT strip{r.left + 40, r.top + 5, r.right - 40, r.top + 25};  // enough of the title bar to drag it back
+        if (!MonitorFromRect(&strip, MONITOR_DEFAULTTONULL)) {
+            w = std::min(w, area.right - area.left), h = std::min(h, area.bottom - area.top);
+            r.left = std::clamp(r.left, area.left, area.right - w), r.top = std::clamp(r.top, area.top, area.bottom - h);
+        }
+        auto taken = [&] {
+            for (HWND other = nullptr; (other = FindWindowExW(nullptr, other, kClass, nullptr)) != nullptr;) {
+                WINDOWPLACEMENT p{};
+                p.length = sizeof p;
+                RECT at;
+                if (GetWindowRect(other, &at) && at.left == r.left && at.top == r.top) return true;
+                // One that is maximized or minimized comes back to its normal place.
+                if (GetWindowPlacement(other, &p) && p.showCmd != SW_SHOWNORMAL &&
+                    p.rcNormalPosition.left + area.left - mi.rcMonitor.left == r.left &&
+                    p.rcNormalPosition.top + area.top - mi.rcMonitor.top == r.top) return true;
+            }
+            return false;
+        };
+        int step = GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+        for (int i = 0; i < 100 && taken(); i++) {
+            r.left += step, r.top += step;
+            if (r.left + 200 > area.right || r.top + 100 > area.bottom) r.left = area.left, r.top = area.top;
+        }
+        CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"Willow Tree", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN, r.left, r.top, w, h,
+                        nullptr, nullptr, instance, nullptr);
+    } else {
+        auto px = [&](int v) { return int(v * dpi_ / 96); };
+        CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"Willow Tree", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                        px(1100), px(700), nullptr, nullptr, instance, nullptr);
+        // Keep the whole window above the taskbar on small screens.
+        RECT area;
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+        GetWindowRect(hwnd_, &r);
+        w = std::min(r.right - r.left, area.right - area.left), h = std::min(r.bottom - r.top, area.bottom - area.top);
+        if (r.right > area.right || r.bottom > area.bottom)
+            SetWindowPos(hwnd_, nullptr, std::min(r.left, area.right - w), std::min(r.top, area.bottom - h), w, h, SWP_NOZORDER);
+    }
+    if (!hwnd_) return;
+    GetWindowRect(hwnd_, &opened_);
+    // Another screen can have another scale.
+    using GetDpi = UINT(WINAPI*)(HWND);
+    if (auto get = reinterpret_cast<GetDpi>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")))) dpi_ = float(get(hwnd_));
+}
+
+void Window::savePlace() {
+    WINDOWPLACEMENT p{};
+    p.length = sizeof p;
+    if (!GetWindowPlacement(hwnd_, &p)) return;
+    Place now{p.rcNormalPosition, p.showCmd == SW_SHOWMAXIMIZED || (p.showCmd == SW_SHOWMINIMIZED && (p.flags & WPF_RESTORETOMAXIMIZED))};
+    if (p.showCmd == SW_SHOWNORMAL) {
+        GetWindowRect(hwnd_, &now.rc);  // also right for a window snapped to an edge
+    } else {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+        OffsetRect(&now.rc, mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+    }
+    // A window that was never moved keeps the old place; otherwise shifted ones would creep down the screen.
+    if (hadPlace_ && EqualRect(&now.rc, &opened_)) {
+        if (now.maximized == place_.maximized) return;
+        now.rc = place_.rc;
+    }
+    writeSetting(L"Window", REG_BINARY, now);
+}
+
 int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
-    WNDCLASSW wc{};
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof wc;
     wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
         if (m == WM_NCCREATE) g->hwnd_ = h;
         return g->hwnd_ ? g->handle(m, w, l) : DefWindowProcW(h, m, w, l);
     };
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // arrow
-    wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+    auto icon = [&](int cx, int cy) { return HICON(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_SHARED)); };
+    wc.hIcon = icon(SM_CXICON, SM_CYICON);
+    wc.hIconSm = icon(SM_CXSMICON, SM_CYSMICON);
     wc.lpszClassName = kClass;
-    RegisterClassW(&wc);
+    RegisterClassExW(&wc);
 
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(d2d_.put()))) ||
         FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwrite_.put())))) {
@@ -294,29 +503,25 @@ int Window::run(HINSTANCE instance, int show, const wchar_t* file) {
     HDC screen = GetDC(nullptr);
     dpi_ = float(GetDeviceCaps(screen, LOGPIXELSX));
     ReleaseDC(nullptr, screen);
-    auto px = [&](int v) { return int(v * dpi_ / 96); };
-    CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"Willow Tree", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                    px(1100), px(700), nullptr, nullptr, instance, nullptr);
+    DWORD value;
+    if (readSetting(L"Sidebar", RRF_RT_REG_DWORD, value)) side_ = value != 0;
+    if (readSetting(L"SidebarWidth", RRF_RT_REG_DWORD, value) && value >= 120 && value <= 2000) sideWidth_ = float(value);
+    createWindow(instance);
     if (!hwnd_) return 1;
-    // Keep the whole window above the taskbar on small screens.
-    RECT area, place;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    GetWindowRect(hwnd_, &place);
-    LONG w = std::min(place.right - place.left, area.right - area.left), h = std::min(place.bottom - place.top, area.bottom - area.top);
-    if (place.right > area.right || place.bottom > area.bottom)
-        SetWindowPos(hwnd_, nullptr, std::min(place.left, area.right - w), std::min(place.top, area.bottom - h), w, h, SWP_NOZORDER);
     createMenu();
     sideBar_ = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT, 0, 0, 0, 0, hwnd_, nullptr, instance, nullptr);
     loadEnd(ed_.cursor());
     if (file) openFile(file);
     updateTitle();
-    ShowWindow(hwnd_, show);
+    bool usual = show == SW_SHOWNORMAL || show == SW_SHOWDEFAULT;  // a shortcut may ask for something else
+    ShowWindow(hwnd_, hadPlace_ && place_.maximized && usual ? SW_SHOWMAXIMIZED : show);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    markFileIcon();  // the window is already gone
     return int(msg.wParam);
 }
 
@@ -635,8 +840,8 @@ void Window::scrollToCaret() {
 }
 
 void Window::updateTitle() {
-    wstring name = path_.empty() ? L"Untitled" : path_.filename().wstring();
-    wstring title = (modified() ? L"\x25CF " : L"") + name + L" - Willow Tree";
+    wstring name = path_.empty() ? L"Untitled" : path_.wstring();
+    wstring title = (modified() ? L"*" : L"") + name + L" - Willow Tree";
     if (title != shownTitle_) SetWindowTextW(hwnd_, (shownTitle_ = title).c_str());
 }
 
@@ -887,12 +1092,7 @@ void Window::command(int id) {
         changed();
     };
     switch (id) {
-        case kNew: {
-            wchar_t exe[MAX_PATH];
-            GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            ShellExecuteW(hwnd_, nullptr, exe, nullptr, nullptr, SW_SHOWNORMAL);
-            break;
-        }
+        case kNew: newWindow({}); break;
         case kOpen: openDialog(); break;
         case kSave: save(false); break;
         case kSaveAs: save(true); break;
@@ -957,9 +1157,28 @@ void Window::command(int id) {
         case kZoomOut: zoomOut(); break;
         case kSidebar:
             side_ = !side_;
-            CheckMenuItem(GetMenu(hwnd_), kSidebar, side_ ? MF_CHECKED : MF_UNCHECKED);
+            writeSetting(L"Sidebar", REG_DWORD, DWORD(side_));
             changed(false);
             break;
+        case kKeys:
+            MessageBoxW(hwnd_,
+                        L"Enter\tNew item, splitting the text\n"
+                        L"Shift+Enter\tText or note\n"
+                        L"Tab, Shift+Tab\tIndent, outdent\n"
+                        L"Ctrl+Shift+\x2191 \x2193\tMove up, down\n"
+                        L"Ctrl+\x2191 \x2193\t\tFold, unfold\n"
+                        L"Alt+Shift+\x2191 \x2193\tFold all, unfold all\n"
+                        L"Ctrl+] [\t\tZoom in, out (or Alt+\x2192 \x2190)\n"
+                        L"Ctrl+Enter\tComplete\n"
+                        L"Esc, Shift+\x2191 \x2193\tSelect whole items\n"
+                        L"Ctrl+Shift+C\tCopy as OPML\n"
+                        L"Ctrl+F, F3\tFind, find next\n"
+                        L"F9\t\tSidebar",
+                        L"Keyboard shortcuts", MB_OK);
+            break;
+        case kAbout: MessageBoxW(hwnd_, L"Willow Tree " WILLOW_VERSION L"\nA small, fast, offline outliner.", L"About Willow Tree", MB_OK); break;
+        default:
+            if (id >= kRecent && id < kRecentEnd) openRecent(size_t(id - kRecent));
     }
 }
 
@@ -1020,6 +1239,8 @@ bool Window::key(WPARAM vk) {
     }
     if (vk == VK_F3) return command(shift ? kFindPrevious : kFindNext), true;
     if (vk == VK_F9) return command(kSidebar), true;
+    if (vk == VK_F1) return command(kKeys), true;
+    if (vk == VK_F12) return command(kAbout), true;
     if (vk == VK_TAB) return command(shift ? kOutdent : kIndent), true;
     if (blocks_) return blockKey(vk);
 
@@ -1213,6 +1434,11 @@ Window::Hit Window::hitRow(float y) {
 
 void Window::mouseDown(float x, float y, bool twice) {
     SetFocus(hwnd_);
+    if (overEdge(x, y)) {
+        sideDrag_ = true;
+        SetCapture(hwnd_);
+        return;
+    }
     if (!bar_.empty() && y >= bottom()) {
         if (x < width() - 36 && !notices_.empty()) {
             wstring list;
@@ -1272,6 +1498,10 @@ void Window::mouseDown(float x, float y, bool twice) {
 }
 
 void Window::mouseMove(float x, float y) {
+    if (sideDrag_) {
+        sideWidth_ = std::floor(std::clamp(x, 120.f, std::max(120.f, width() / 2)));
+        return changed(false);
+    }
     Hit hit = hitRow(y);
     if (hit.row >= ed_.rows().size()) return;
     ItemId id = ed_.rows()[hit.row], start = blocks_ ? blockAnchor_ : ed_.cursor();
@@ -1303,11 +1533,38 @@ bool Window::mayDiscard() {
     return answer == IDNO || (answer == IDYES && save(false));
 }
 
-void Window::openFile(const std::filesystem::path& path) {
+// A new window is a program of its own.
+void Window::newWindow(const wstring& file) {
+    std::vector<wchar_t> exe(32768);
+    GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
+    wstring line = L"\"" + wstring(exe.data()) + L"\"" + (file.empty() ? L"" : L" \"" + file + L"\"");
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe.data(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return fail(L"A new window could not be opened.", "");
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hProcess), CloseHandle(pi.hThread);
+}
+
+// Opens here if nothing is unsaved, otherwise in a new window, so it never has to ask.
+void Window::openRecent(size_t index) {
+    auto list = readRecent();
+    if (index >= list.size()) return;
+    const wstring& path = list[index];
+    if (CompareStringOrdinal(path.c_str(), -1, path_.c_str(), -1, TRUE) == CSTR_EQUAL) return;
+    DWORD attributes = GetFileAttributesW(path.c_str()), error = GetLastError();
+    if (attributes != INVALID_FILE_ATTRIBUTES && modified()) return newWindow(path);
+    // Really gone, and not just on a drive that is not plugged in.
+    if (!openFile(path) && attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND) changeRecent(path, false);
+}
+
+bool Window::openFile(std::filesystem::path path) {
+    std::error_code ignored;
+    if (auto full = std::filesystem::absolute(path, ignored); !full.empty()) path = full;
     ReadResult r;
     SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32514)));
     string error = loadFile(path, r);
-    if (!error.empty()) return fail(L"The file could not be opened.", error);
+    if (!error.empty()) return fail(L"The file could not be opened.", error), false;
     wstring extension = path.extension().wstring();
     for (auto& c : extension) c = wchar_t(std::towlower(c));
     bool own = extension == L".willow";
@@ -1328,6 +1585,8 @@ void Window::openFile(const std::filesystem::path& path) {
     topRow_ = 0, topOffset_ = 0;
     loadEnd(ed_.cursor());
     changed();
+    if (own) changeRecent(path_.wstring(), true);
+    return true;
 }
 
 bool Window::askPath(bool saving, const wchar_t* filter, const wchar_t* extension, std::filesystem::path& path) {
@@ -1362,6 +1621,7 @@ bool Window::save(bool askName) {
     if (ed_.outline().title.empty()) ed_.outline().title = narrow(path.stem().wstring());
     string error = saveFile(ed_.outline(), path, Format::Willow);
     if (!error.empty()) return fail(L"The file could not be saved. Your outline is still here, unsaved.", error), false;
+    if (path != path_) changeRecent(path.wstring(), true);
     path_ = path;
     ed_.markSaved();
     updateTitle();
@@ -1476,6 +1736,24 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (GetCapture() == hwnd_) mouseMove(unit(GET_X_LPARAM(lp)), unit(GET_Y_LPARAM(lp)));
             return 0;
         case WM_LBUTTONUP: ReleaseCapture(); return 0;
+        case WM_CAPTURECHANGED:
+            if (sideDrag_) writeSetting(L"SidebarWidth", REG_DWORD, DWORD(sideWidth_));
+            sideDrag_ = false;
+            return 0;
+        case WM_SETCURSOR: {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd_, &p);
+            if (HWND(wp) != hwnd_ || LOWORD(lp) != HTCLIENT || !overEdge(unit(p.x), unit(p.y))) break;
+            SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32644)));  // left and right arrows
+            return TRUE;
+        }
+        case WM_INITMENUPOPUP:
+            if (!HIWORD(lp)) fillMenu(HMENU(wp));
+            return 0;
+        case WM_ENDSESSION:
+            if (wp) savePlace();
+            return 0;
         case WM_DROPFILES: {
             auto drop = HDROP(wp);
             wchar_t name[4096];
@@ -1486,7 +1764,7 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_QUERYENDSESSION: return mayDiscard();
         case WM_CLOSE:
-            if (mayDiscard()) DestroyWindow(hwnd_);
+            if (mayDiscard()) savePlace(), DestroyWindow(hwnd_);
             return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
     }

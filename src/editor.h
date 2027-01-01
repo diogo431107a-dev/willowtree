@@ -56,6 +56,8 @@ public:
     // Pastes a whole outline after an item, or in its place if it is empty. Returns the last new item.
     ItemId paste(ItemId after, const Outline& from);
 
+    bool canUndo() const { return at_ > 0; }
+    bool canRedo() const { return at_ < steps_.size(); }
     bool undo();
     bool redo();
 

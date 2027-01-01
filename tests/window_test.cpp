@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -161,7 +162,9 @@ static string title() {
     wchar_t w[300];
     GetWindowTextW(window, w, 300);
     string s;
-    for (wchar_t* p = w; *p; p++) s += *p < 128 ? char(*p) : '*';
+    for (wchar_t* p = w; *p; p++) s += *p < 128 ? char(*p) : '?';
+    string folder = dir.string() + "\\";  // the title shows the whole path
+    if (size_t at = s.find(folder); at != string::npos) s.erase(at, folder.size());
     return s;
 }
 
@@ -195,7 +198,7 @@ static void editing() {
 
     key(VK_END);
     type(L"\u00E7\u00E3o \U0001F600");
-    expect("title while typing", title(), "* test.willow - Willow Tree");
+    expect("title while typing", title(), "*test.willow - Willow Tree");
     expect("typing", saved(), "a\xC3\xA7\xC3\xA3o \xF0\x9F\x98\x80\n-b\nc\n");
     key(VK_BACK), key(VK_BACK);  // the emoji goes in one piece
     expect("backspace", saved(), "a\xC3\xA7\xC3\xA3o\n-b\nc\n");
@@ -293,6 +296,141 @@ static void sidebar() {
     stop();
 }
 
+static string place() {
+    RECT r;
+    GetWindowRect(window, &r);
+    return std::to_string(r.left) + "," + std::to_string(r.top) + " " + std::to_string(r.right - r.left) + "x" + std::to_string(r.bottom - r.top);
+}
+
+static void mouse(DWORD flags, int x, int y) {
+    POINT p{x, y};
+    ClientToScreen(window, &p);
+    SetCursorPos(p.x, p.y);
+    INPUT i{};
+    i.type = INPUT_MOUSE;
+    i.mi.dwFlags = flags;
+    if (flags) SendInput(1, &i, sizeof i);
+    settle();
+}
+
+// Entries of a menu as it stands when it opens: a minus in front of those greyed out.
+static string menu(int which) {
+    HMENU m = GetSubMenu(GetMenu(window), which);
+    SendMessageW(window, WM_INITMENUPOPUP, WPARAM(m), which);
+    string s;
+    for (int i = 0; i < GetMenuItemCount(m); i++) {
+        wchar_t w[300]{};
+        GetMenuStringW(m, UINT(i), w, 300, MF_BYPOSITION);
+        if (!*w) continue;
+        if (GetMenuState(m, UINT(i), MF_BYPOSITION) & MF_GRAYED) s += '-';
+        for (wchar_t* p = w; *p && *p != '\t'; p++) s += char(*p);
+        s += ';';
+    }
+    return s;
+}
+
+static void settings() {
+    write(file, "<outline text=\"a\"><outline text=\"b\"/></outline>");
+    start(file);
+    SetWindowPos(window, nullptr, 40, 30, 700, 500, SWP_NOZORDER);
+    string first = place();
+    PROCESS_INFORMATION app1 = app;
+    stop();
+    start(file);
+    expect("the window comes back to its place", place(), first);
+    HWND window1 = window;
+    app1 = app;
+    start(file);
+    RECT a, b;
+    GetWindowRect(window1, &a), GetWindowRect(window, &b);
+    expect("a second window is shifted", b.left > a.left && b.top > a.top && b.right - b.left == 700 ? "shifted" : place(), "shifted");
+    picture("two-windows");
+    stop();  // never moved, so its place is not kept
+    window = window1, app = app1;
+    SetForegroundWindow(window);
+    ShowWindow(window, SW_MAXIMIZE);
+    settle();
+    stop();
+    start(file);
+    expect("maximized comes back", IsZoomed(window) ? "maximized" : "normal", "maximized");
+    ShowWindow(window, SW_RESTORE);
+    settle();
+    expect("and restores to the same place", place(), first);
+
+    mouse(MOUSEEVENTF_LEFTDOWN, 256, 300), mouse(0, 230, 300), mouse(0, 200, 300), mouse(MOUSEEVENTF_LEFTUP, 200, 300);
+    stop();
+    start(file);
+    click(200 + 22, 11);  // the arrow of "a", now further left
+    expect("sidebar width is kept", saved(), "a [folded]\n-b\n");
+    key(VK_F9);
+    stop();
+    start(file);
+    click(22, 11);
+    expect("hidden sidebar stays hidden", saved(), "a\n-b\n");
+    key(VK_F9);
+
+    expect("edit menu", menu(1).substr(0, 24), "-&Undo;-&Redo;-Cu&t;-&Co");
+    type(L"x");
+    expect("edit menu after typing", menu(1).substr(0, 23), "&Undo;-&Redo;-Cu&t;-&Co");
+    key('S', Ctrl);
+    fs::path other = dir / "other & more.willow";
+    write(other, "<outline text=\"o\"/>");
+    stop();
+    start(other);
+    string files = menu(0);
+    checks++;
+    size_t one = files.find("other && more.willow;"), two = files.find("test.willow;");
+    if (one == string::npos || two == string::npos || one > two) failures++, std::printf("FAILED recent files: %s\n", files.c_str());
+    SendMessageW(window, WM_COMMAND, 1001, 0);
+    settle();
+    expect("opening a recent file", title(), "test.willow - Willow Tree");
+    stop();
+    fs::remove(other);
+}
+
+// Plays the part of "Open with" in the registry, so only on GitHub's machines.
+static void fileIcon() {
+    if (!GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) return;
+    const wchar_t* record = L"Software\\Classes\\willow_auto_file";
+    std::wstring line = L"\"" + exe.wstring() + L"\" \"%1\"", want = exe.wstring() + L",-2";
+    auto set = [](const std::wstring& key, const std::wstring& value) { RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, REG_SZ, value.c_str(), DWORD(value.size() * 2 + 2)); };
+    set(std::wstring(record) + L"\\shell\\open\\command", line);
+    set(L"Software\\Classes\\.willow", L"willow_auto_file");
+    start(file);
+    stop();
+    wchar_t got[2000]{};
+    DWORD n = sizeof got;
+    RegGetValueW(HKEY_CURRENT_USER, (std::wstring(record) + L"\\DefaultIcon").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, got, &n);
+    expect("icon of .willow files", got == want ? "set" : "not set", "set");
+
+    // What Explorer would show for the file, and for the program.
+    std::ofstream f(dir / "icons.bmp", std::ios::binary);
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), 160, -64, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    SelectObject(dc, bitmap);
+    RECT all{0, 0, 160, 64};
+    FillRect(dc, &all, HBRUSH(GetStockObject(WHITE_BRUSH)));
+    int x = 8;
+    for (const fs::path& path : {exe, file}) {
+        for (UINT size : {SHGFI_LARGEICON, SHGFI_SMALLICON}) {
+            SHFILEINFOW info{};
+            SHGetFileInfoW(path.c_str(), 0, &info, sizeof info, SHGFI_ICON | size);
+            DrawIconEx(dc, x, 16, info.hIcon, 0, 0, 0, nullptr, DI_NORMAL);
+            x += 40;
+        }
+    }
+    GdiFlush();
+    BITMAPFILEHEADER head{0x4D42, 54 + 160 * 64 * 4, 0, 0, 54};
+    f.write(reinterpret_cast<char*>(&head), sizeof head);
+    f.write(reinterpret_cast<char*>(&bi.bmiHeader), sizeof bi.bmiHeader);
+    f.write(static_cast<char*>(bits), 160 * 64 * 4);
+    RegDeleteTreeW(HKEY_CURRENT_USER, record);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\.willow");
+}
+
 static void importing() {
     fs::path opml = dir / "law.opml";
     write(opml, "<outline text=\"Lei 10.406, C&#243;digo Civil\"><outline text=\"Art. 1&#186; Toda pessoa &#233; capaz de direitos e deveres na ordem civil.\" heading=\"2\"/>"
@@ -300,7 +438,7 @@ static void importing() {
                 "<outline text=\"Art. 3&#186;\" complete=\"true\"><outline text=\"I - (Revogado)\"/></outline></outline>"
                 "<outline text=\"Alice in Wonderland\" collapsed=\"true\"><outline text=\"Down the Rabbit-Hole\"/></outline>");
     start(opml);
-    expect("title of an import", title(), "* Untitled - Willow Tree");
+    expect("title of an import", title(), "*Untitled - Willow Tree");
     picture("import");
     PostMessageW(window, WM_CLOSE, 0, 0);  // asks about saving; answer No
     Sleep(500);
@@ -360,10 +498,17 @@ int wmain(int argc, wchar_t** argv) {
     exe = fs::absolute(argv[1]), dir = fs::absolute(argv[2]);
     fs::create_directories(dir);
     file = dir / "test.willow";
+    // Settings of its own, so the real ones are left alone.
+    const wchar_t* testKey = L"Software\\Willow Tree test";
+    RegDeleteTreeW(HKEY_CURRENT_USER, testKey);
+    SetEnvironmentVariableW(L"WILLOWTREE_KEY", testKey);
     editing();
     sidebar();
     importing();
+    settings();
+    fileIcon();
     large();
+    RegDeleteTreeW(HKEY_CURRENT_USER, testKey);
     std::printf("%d window checks, %d failed\n", checks, failures);
     return failures != 0;
 }

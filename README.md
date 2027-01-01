@@ -25,12 +25,14 @@ They are the ones Yggdrasil uses.
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | F9 | Show or hide the sidebar |
 | Ctrl+S | Save |
+| Ctrl+N | New window |
+| F1 | Shows these keys |
 | Ctrl+O, Ctrl+E | Open or import, export OPML |
 
 With the mouse: the arrow folds, the dot zooms in, and a file can be dropped on the window.
 
 The sidebar shows the whole outline. Click an item to zoom into it, or Home to see everything.
-Its arrows open and close items there only, without folding anything in the outline itself.
+Drag its edge to change the width. Its arrows open and close items there only, without folding anything in the outline itself.
 
 ## .willow files are XML
 
@@ -75,7 +77,15 @@ comments and processing instructions are left out.
 ## Saving
 
 A save writes `name.willow.tmp`, then puts it in place of the old file. No other file is
-ever written: no backup, no log, no settings.
+ever written: no backup, no log.
+
+## Settings
+
+The window's place, the sidebar and the last ten files are kept in the registry, under
+`HKEY_CURRENT_USER\Software\Willow Tree`. Delete that key to start afresh.
+
+`.willow` files get their own icon after you choose Willow Tree once under "Open with", with
+"Always", and close the program.
 
 ## Building
 

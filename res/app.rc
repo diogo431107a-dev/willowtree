@@ -1,0 +1,30 @@
+// The icons and the details Windows shows in the file's properties.
+#include <winver.h>
+#include "../src/version.h"
+
+1 ICON "willow.ico"        // the program; the lowest number is the one Windows shows
+2 ICON "willow-file.ico"   // .willow files
+
+1 VERSIONINFO
+FILEVERSION WILLOW_NUMBERS
+PRODUCTVERSION WILLOW_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Willow Tree"
+            VALUE "ProductName", "Willow Tree"
+            VALUE "FileVersion", WILLOW_VERSION
+            VALUE "ProductVersion", WILLOW_VERSION
+            VALUE "OriginalFilename", "willow.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

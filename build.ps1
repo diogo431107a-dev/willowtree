@@ -17,14 +17,15 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
 New-Item -ItemType Directory build -Force | Out-Null
 $flags = '/nologo /std:c++20 /O2 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /MT /MP /Fobuild\' -split ' '
 $core = 'outline', 'reader', 'writer', 'disk', 'editor' | ForEach-Object { "src\$_.cpp" }
-$libs = 'user32.lib gdi32.lib shell32.lib comdlg32.lib d2d1.lib dwrite.lib' -split ' '
+$libs = 'user32.lib gdi32.lib shell32.lib shlwapi.lib advapi32.lib comdlg32.lib d2d1.lib dwrite.lib' -split ' '
 
 function Invoke-Checked([string]$program, [string[]]$arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) { throw "$program failed" }
 }
 
-Invoke-Checked cl ($flags + $core + 'src\window.cpp', '/Fe:build\willow.exe', '/link', '/SUBSYSTEM:WINDOWS' + $libs)
+Invoke-Checked rc ('/nologo', '/fo', 'build\app.res', 'res\app.rc')
+Invoke-Checked cl ($flags + $core + 'src\window.cpp', 'build\app.res', '/Fe:build\willow.exe', '/link', '/SUBSYSTEM:WINDOWS', '/MANIFEST:EMBED' + $libs)
 if ($Test -or $TestWindow) {
     Invoke-Checked cl ($flags + $core + 'tests\tests.cpp', '/Fe:build\tests.exe')
     Invoke-Checked build\tests.exe

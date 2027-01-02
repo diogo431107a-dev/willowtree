@@ -87,6 +87,7 @@ enum Command {
     kUndo, kRedo, kCut, kCopy, kCopyOpml, kPaste, kSelectAll, kFind, kFindNext, kFindPrevious,
     kDone, kNote, kIndent, kOutdent, kUp, kDown, kFold, kUnfold, kFoldAll, kUnfoldAll, kZoomIn, kZoomOut, kSidebar, kKeys, kAbout,
     kDelete, kDuplicate, kUpper, kLower, kFont, kLarger, kSmaller, kNormalSize, kMarkdown, kBold, kItalic, kLink,
+    kDateTime, kDate, kTime,
     kRecent = 1000, kRecentEnd = 1010,  // the last is their separator
 };
 
@@ -248,6 +249,7 @@ private:
     void changeCase(DWORD how);
     void toggleMark(const wchar_t* mark);
     void makeLink();
+    void insertNow(bool date, bool time);
     std::vector<Span> applyStyles(IDWriteTextLayout* l, const wstring& text, bool note);
     void contextMenu(LPARAM at);
     bool createTarget();
@@ -366,6 +368,7 @@ void Window::createMenu() {
                          {kCopyOpml, L"Copy as &OPML\tCtrl+Shift+C"}, {kPaste, L"&Paste\tCtrl+V"}, {kSelectAll, L"Select &all\tCtrl+A"}, {},
                          {kBold, L"&Bold\tCtrl+B"}, {kItalic, L"&Italic\tCtrl+I"}, {kLink, L"Lin&k\tCtrl+K"}, {},
                          {kUpper, L"Uppe&rcase\tCtrl+Shift+U"}, {kLower, L"&Lowercase\tCtrl+U"}, {},
+                         {kDateTime, L"Insert &date and time\tF5"}, {kDate, L"Insert dat&e\tShift+F5"}, {kTime, L"Insert ti&me\tAlt+Shift+F5"}, {},
                          {kFind, L"&Find...\tCtrl+F"}, {kFindNext, L"Find &next\tF3"}, {kFindPrevious, L"Find pre&vious\tShift+F3"}}));
     add(L"&Item", popup({{kDone, L"&Complete\tCtrl+Enter"}, {kNote, L"&Note\tShift+Enter"}, {kDuplicate, L"&Duplicate\tCtrl+D"}, {}, {kIndent, L"&Indent\tTab"}, {kOutdent, L"&Outdent\tShift+Tab"},
                          {kUp, L"Move &up\tCtrl+Shift+Up"}, {kDown, L"Move &down\tCtrl+Shift+Down"}, {}, {kFold, L"&Fold\tCtrl+Up"}, {kUnfold, L"Unfo&ld\tCtrl+Down"},
@@ -507,7 +510,7 @@ void Window::fillMenu(HMENU menu) {
     can(kDelete, chosen);
     can(kUpper, !blocks_ && chosen);
     can(kLower, !blocks_ && chosen);
-    for (UINT id : {kBold, kItalic, kLink}) can(id, !blocks_);
+    for (UINT id : {kBold, kItalic, kLink, kDateTime, kDate, kTime}) can(id, !blocks_);
     can(kDuplicate, ed_.cursor() != ed_.zoom());
     can(kPaste, IsClipboardFormatAvailable(CF_UNICODETEXT));
     can(kZoomIn, ed_.zoom() != ed_.cursor());
@@ -1096,6 +1099,20 @@ void Window::toggleMark(const wchar_t* mark) {
 }
 
 // [text](address), leaving selected what is still to be filled in.
+// As 2027-01-02 10:07, whatever the format set in Windows, in place of any selection.
+void Window::insertNow(bool date, bool time) {
+    if (blocks_) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t d[32] = L"", h[32] = L"";
+    if (date) swprintf(d, 32, L"%04d-%02d-%02d", t.wYear, t.wMonth, t.wDay);
+    if (time) swprintf(h, 32, L"%02d:%02d", t.wHour, t.wMinute);
+    commit();  // an undo step of its own
+    type(wstring(d) + (date && time ? L" " : L"") + h);
+    commit();
+    changed();
+}
+
 void Window::makeLink() {
     if (blocks_) return;
     commit();
@@ -1395,6 +1412,9 @@ void Window::command(int id) {
         case kBold: toggleMark(L"**"); break;
         case kItalic: toggleMark(L"__"); break;
         case kLink: makeLink(); break;
+        case kDateTime: insertNow(true, true); break;
+        case kDate: insertNow(true, false); break;
+        case kTime: insertNow(false, true); break;
         case kMarkdown:
             markdown_ = !markdown_;
             writeSetting(L"Markdown", REG_DWORD, DWORD(markdown_));
@@ -1421,6 +1441,9 @@ void Window::command(int id) {
                         L"Ctrl+Shift+C\tCopy as OPML\n"
                         L"Ctrl+B, I, K\tBold, italic, link\n"
                         L"Ctrl+Shift+U, Ctrl+U\tUppercase, lowercase\n"
+                        L"F5\t\tInsert the date and time\n"
+                        L"Shift+F5\tInsert the date\n"
+                        L"Alt+Shift+F5\tInsert the time\n"
                         L"Ctrl+F, F3\tFind, find next\n"
                         L"Ctrl+= \x2212 0\t\tLarger, smaller, normal text\n"
                         L"F9\t\tSidebar",
@@ -1466,6 +1489,7 @@ bool Window::key(WPARAM vk) {
         if (vk == VK_LEFT && !shift) return command(kZoomOut), true;
         if (vk == VK_UP && shift) return command(kFoldAll), true;
         if (vk == VK_DOWN && shift) return command(kUnfoldAll), true;
+        if (vk == VK_F5 && shift) return command(kTime), true;
         return false;
     }
     if (ctrl) {
@@ -1502,6 +1526,7 @@ bool Window::key(WPARAM vk) {
     if (vk == VK_INSERT && shift) return command(kPaste), true;
     if (vk == VK_DELETE && shift && !ctrl) return command(kCut), true;
     if (vk == VK_F3) return command(shift ? kFindPrevious : kFindNext), true;
+    if (vk == VK_F5 && !ctrl) return command(shift ? kDate : kDateTime), true;
     if (vk == VK_F9) return command(kSidebar), true;
     if (vk == VK_F1) return command(kKeys), true;
     if (vk == VK_F12) return command(kAbout), true;
@@ -1981,7 +2006,7 @@ LRESULT Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (key(wp)) return 0;
             break;
         case WM_SYSKEYDOWN:
-            if (key(wp)) return 0;
+            key(wp);  // Windows needs it too, or it opens the menu when Alt is released
             break;
         case WM_CHAR:
             // Control characters were handled as keys.

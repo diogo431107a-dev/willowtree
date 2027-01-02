@@ -3,6 +3,10 @@
 The middle number goes up for new features, the last one for fixes only. 1.0.0 will be the
 version to rely on.
 
+## 0.4.0 (2027-01-02)
+
+- F5 inserts the date and time, as `2027-01-02 10:07`. Shift+F5 inserts only the date and Alt+Shift+F5 only the time, as in Papyre. All three are in the Edit menu, and work in items and notes.
+
 ## 0.3.1 (2027-01-02)
 
 - File > New (Ctrl+N) starts an empty outline in the same window, as Papyre does, and asks first if something is unsaved. It used to open another window.

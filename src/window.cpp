@@ -1098,7 +1098,6 @@ void Window::toggleMark(const wchar_t* mark) {
     changed();
 }
 
-// [text](address), leaving selected what is still to be filled in.
 // As 2027-01-02 10:07, whatever the format set in Windows, in place of any selection.
 void Window::insertNow(bool date, bool time) {
     if (blocks_) return;
@@ -1113,6 +1112,7 @@ void Window::insertNow(bool date, bool time) {
     changed();
 }
 
+// [text](address), leaving selected what is still to be filled in.
 void Window::makeLink() {
     if (blocks_) return;
     commit();

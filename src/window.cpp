@@ -310,6 +310,7 @@ private:
 
     bool modified() const { return dirty_ || ed_.modified(); }
     bool mayDiscard();
+    void show(Outline o, const std::filesystem::path& path);
     bool openFile(std::filesystem::path path);
     void openDialog();
     bool save(bool askName);
@@ -359,7 +360,7 @@ void Window::createMenu() {
     };
     HMENU bar = CreateMenu();
     auto add = [&](const wchar_t* name, HMENU m) { AppendMenuW(bar, MF_POPUP, UINT_PTR(m), name); };
-    add(L"&File", popup({{kNew, L"&New window\tCtrl+N"}, {kOpen, L"&Open or import...\tCtrl+O"}, {}, {kSave, L"&Save\tCtrl+S"},
+    add(L"&File", popup({{kNew, L"&New\tCtrl+N"}, {kOpen, L"&Open or import...\tCtrl+O"}, {}, {kSave, L"&Save\tCtrl+S"},
                          {kSaveAs, L"Save &as...\tCtrl+Shift+S"}, {kExport, L"&Export OPML...\tCtrl+E"}, {}, {kExit, L"E&xit"}}));
     add(L"&Edit", popup({{kUndo, L"&Undo\tCtrl+Z"}, {kRedo, L"&Redo\tCtrl+Y"}, {}, {kCut, L"Cu&t\tCtrl+X"}, {kCopy, L"&Copy\tCtrl+C"},
                          {kCopyOpml, L"Copy as &OPML\tCtrl+Shift+C"}, {kPaste, L"&Paste\tCtrl+V"}, {kSelectAll, L"Select &all\tCtrl+A"}, {},
@@ -1309,7 +1310,9 @@ void Window::command(int id) {
         changed();
     };
     switch (id) {
-        case kNew: newWindow({}); break;
+        case kNew:
+            if (mayDiscard()) show({}, {});
+            break;
         case kOpen: openDialog(); break;
         case kSave: save(false); break;
         case kSaveAs: save(true); break;
@@ -1840,11 +1843,11 @@ bool Window::mayDiscard() {
     return answer == IDNO || (answer == IDYES && save(false));
 }
 
-// A new window is a program of its own.
+// A file in a window of its own, which is a program of its own.
 void Window::newWindow(const wstring& file) {
     std::vector<wchar_t> exe(32768);
     GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
-    wstring line = L"\"" + wstring(exe.data()) + L"\"" + (file.empty() ? L"" : L" \"" + file + L"\"");
+    wstring line = L"\"" + wstring(exe.data()) + L"\" \"" + file + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi;
@@ -1865,6 +1868,22 @@ void Window::openRecent(size_t index) {
     if (!openFile(path) && attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND) changeRecent(path, false);
 }
 
+// Puts an outline in place of the current one. The path is empty if it has no .willow file yet.
+void Window::show(Outline o, const std::filesystem::path& path) {
+    dirty_ = false;
+    looks_.clear();
+    sideOpen_.clear();
+    sideTop_ = 0, sideZoom_ = 0;
+    version_++;
+    ed_.open(std::move(o));
+    path_ = path;
+    notices_.clear();
+    bar_.clear();
+    topRow_ = 0, topOffset_ = 0;
+    loadEnd(ed_.cursor());
+    changed();
+}
+
 bool Window::openFile(std::filesystem::path path) {
     std::error_code ignored;
     if (auto full = std::filesystem::absolute(path, ignored); !full.empty()) path = full;
@@ -1876,21 +1895,12 @@ bool Window::openFile(std::filesystem::path path) {
     for (auto& c : extension) c = wchar_t(std::towlower(c));
     bool own = extension == L".willow";
     uint32_t count = r.outline.count();
-    dirty_ = false;
-    looks_.clear();
-    sideOpen_.clear();
-    sideTop_ = 0, sideZoom_ = 0;
-    version_++;
-    ed_.open(std::move(r.outline));
+    show(std::move(r.outline), own ? path : std::filesystem::path());
     if (!own) ed_.markUnsaved();
-    path_ = own ? path : std::filesystem::path();
     notices_ = std::move(r.notices);
-    bar_.clear();
     if (!notices_.empty())
         bar_ = std::to_wstring(count) + L" items read. " + std::to_wstring(notices_.size()) +
                (notices_.size() == 1 ? L" thing was" : L" things were") + L" unfamiliar or had to be repaired. Click here for details.";
-    topRow_ = 0, topOffset_ = 0;
-    loadEnd(ed_.cursor());
     changed();
     if (own) changeRecent(path_.wstring(), true);
     return true;

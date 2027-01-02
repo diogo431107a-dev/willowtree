@@ -517,6 +517,47 @@ static void importing() {
     fs::remove(opml);
 }
 
+static void newFile() {
+    write(file, "<outline text=\"old\"><outline text=\"under\"/></outline>");
+    start(file);
+    auto answer = [](int choice) {
+        PostMessageW(window, WM_COMMAND, 100, 0);
+        HWND question = nullptr;
+        for (int i = 0; i < 100 && !question; i++) Sleep(20), question = FindWindowW(L"#32770", L"Willow Tree");
+        if (question) SendMessageW(question, WM_COMMAND, WPARAM(choice), 0);
+        else failures++, std::puts("FAILED New did not ask about unsaved changes");
+        Sleep(200);
+        settle();
+    };
+    auto onDisk = [] {
+        ReadResult r;
+        loadFile(file, r);
+        return show(r.outline);
+    };
+    key(VK_END), type(L"er");
+    answer(IDCANCEL);
+    expect("New, cancelled", title(), "*test.willow - Willow Tree");
+    answer(IDNO);
+    expect("New without saving", title(), "Untitled - Willow Tree");
+    expect("file left as it was", onDisk(), "old\n-under\n");
+    stop();
+
+    start(file);
+    key(VK_END), type(L"er");
+    answer(IDYES);
+    expect("New after saving", title(), "Untitled - Willow Tree");
+    expect("file saved first", onDisk(), "older\n-under\n");
+    key('Z', Ctrl);
+    expect("nothing to undo", title(), "Untitled - Willow Tree");
+    type(L"fresh");
+    expect("typing in the new outline", title(), "*Untitled - Willow Tree");
+    expect("old file untouched", onDisk(), "older\n-under\n");
+    answer(IDNO);
+    key('N', Ctrl);  // nothing unsaved: no question
+    expect("New with nothing unsaved", title(), "Untitled - Willow Tree");
+    stop();
+}
+
 static void markdown() {
     fs::path md = dir / "notes.md";
     std::ofstream(md, std::ios::binary) << "# Willow notes\n\nA paragraph with **bold**, *italics*, ~~struck~~, `code` and [a link](https://example.com).\n\n"
@@ -610,6 +651,7 @@ int wmain(int argc, wchar_t** argv) {
     editing();
     sidebar();
     importing();
+    newFile();
     markdown();
     fonts();
     settings();

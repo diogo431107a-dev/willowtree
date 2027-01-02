@@ -32,7 +32,7 @@ They are the ones Yggdrasil uses.
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | F9 | Show or hide the sidebar |
 | Ctrl+S | Save |
-| Ctrl+N | New window |
+| Ctrl+N | New, in place of the current outline |
 | F1 | Shows these keys |
 | Ctrl+O, Ctrl+E | Open or import, export OPML |
 

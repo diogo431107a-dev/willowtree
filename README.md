@@ -25,6 +25,9 @@ They are the ones Yggdrasil uses.
 | Ctrl+D (or Alt+M) | Duplicate the item with everything under it |
 | Ctrl+B, Ctrl+I, Ctrl+K | Bold, italic, link |
 | Ctrl+Shift+U, Ctrl+U | Uppercase, lowercase |
+| F5 | Insert the date and time, as 2027-01-02 10:07 |
+| Shift+F5 | Insert the date |
+| Alt+Shift+F5 | Insert the time |
 | Ctrl+=, Ctrl+-, Ctrl+0 (or Ctrl+wheel) | Larger, smaller, normal text |
 | Esc, then Shift+Up, Down | Select whole items |
 | Ctrl+Shift+C | Copy as OPML, ready to paste into Yggdrasil |

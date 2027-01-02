@@ -594,6 +594,52 @@ static void markdown() {
     stop();
 }
 
+static void dates() {
+    write(file, "<outline text=\"x\"/>");
+    start(file);
+    // What is on disk, with the time it should hold put in its place; a minute may pass in between.
+    auto check = [](const char* what, const wchar_t* format, const string& before, const string& after) {
+        string got = saved(), want;
+        for (int back = 0; back < 2 && got != want; back++) {
+            FILETIME f;
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            SystemTimeToFileTime(&t, &f);
+            ULARGE_INTEGER n{{f.dwLowDateTime, f.dwHighDateTime}};
+            n.QuadPart -= back * 600000000ull;
+            f.dwLowDateTime = n.LowPart, f.dwHighDateTime = n.HighPart;
+            FileTimeToSystemTime(&f, &t);
+            char d[32], h[32];
+            std::snprintf(d, sizeof d, "%04d-%02d-%02d", t.wYear, t.wMonth, t.wDay);
+            std::snprintf(h, sizeof h, "%02d:%02d", t.wHour, t.wMinute);
+            want = before;
+            for (const wchar_t* c = format; *c; c++) want += *c == L'd' ? string(d) : *c == L't' ? string(h) : string(1, char(*c));
+            want += after;
+        }
+        expect(what, got, want);
+    };
+    key(VK_END), key(VK_F5);
+    check("F5", L"d t", "x", "\n");
+    key('Z', Ctrl);
+    expect("undo F5", saved(), "x\n");
+    key('A', Ctrl), key(VK_F5, Shift);
+    check("Shift+F5 over a selection", L"d", "", "\n");
+    key('Z', Ctrl);
+    expect("undo Shift+F5", saved(), "x\n");
+    key(VK_RETURN, Shift), key(VK_F5, Shift | Alt);
+    type(L" ");
+    key('E');  // would go to the menu if Alt had opened it
+    check("Alt+Shift+F5 in a note", L"t", "x|", " e\n");
+    key('Z', Ctrl), key('Z', Ctrl);
+    expect("undo Alt+Shift+F5", saved(), "x\n");
+    key(VK_END);
+    for (WPARAM id : {143, 144, 145}) SendMessageW(window, WM_COMMAND, id, 0);
+    check("from the menu", L"d tdt", "x", "\n");
+    key(VK_ESCAPE), key(VK_F5);
+    check("nothing while whole items are selected", L"d tdt", "x", "\n");
+    stop();
+}
+
 static void large() {
     Outline o;
     ItemId law = 0, article = 0;
@@ -653,6 +699,7 @@ int wmain(int argc, wchar_t** argv) {
     importing();
     newFile();
     markdown();
+    dates();
     fonts();
     settings();
     fileIcon();
